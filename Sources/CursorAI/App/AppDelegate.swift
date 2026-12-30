@@ -6,12 +6,14 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var settingsWindow: NSWindow?
+    private var settingsTabs: NSTabViewController?
     private var cancellables = Set<AnyCancellable>()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Menu-bar resident app without Dock icon clutter
         NSApp.setActivationPolicy(.accessory)
 
+        NSApp.mainMenu = Self.makeMainMenu()
         setupStatusBar()
         AIDiscoveryService.shared.start()
 
@@ -63,9 +65,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func setupStatusBar() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
-            button.image = createMenuBarIcon()
+            button.image = Self.createMenuBarIcon()
             button.image?.isTemplate = true
-            button.toolTip = "CursorAI — Floating AI Assistant"
+            button.toolTip = "CursorAI"
         }
         self.statusItem = item
         rebuildStatusMenu()
@@ -77,42 +79,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let settings = AppSettings.shared
         let discovery = AIDiscoveryService.shared
 
-        let header = NSMenuItem(title: "CursorAI — Trợ lý tại con trỏ", action: nil, keyEquivalent: "")
-        header.isEnabled = false
-        menu.addItem(header)
-
         // Active AI summary line
         let activeModel = discovery.activeModel()
         let profileSuffix: String
         if activeModel.provider == .claudeCCX, let p = discovery.activeCCXProfile() {
-            profileSuffix = " (\(p.name) · \(p.statusText))"
+            profileSuffix = " · \(p.name) · \(p.statusText)"
         } else {
             profileSuffix = ""
         }
-        let aiSummary = NSMenuItem(title: "Model: \(activeModel.displayName)\(profileSuffix)", action: nil, keyEquivalent: "")
+        let aiSummary = NSMenuItem(title: "\(activeModel.displayName)\(profileSuffix)", action: nil, keyEquivalent: "")
         aiSummary.isEnabled = false
         menu.addItem(aiSummary)
 
         menu.addItem(.separator())
 
-        let openChat = NSMenuItem(title: "Mở khung Chat AI", action: #selector(openQuickChat), keyEquivalent: " ")
+        let openChat = NSMenuItem(title: "Mở khung chat", action: #selector(openQuickChat), keyEquivalent: " ")
         openChat.keyEquivalentModifierMask = [.option]
         openChat.target = self
         menu.addItem(openChat)
 
-        let captureRegion = NSMenuItem(title: "Chụp vùng màn hình hỏi AI", action: #selector(startScreenshot), keyEquivalent: "s")
+        let captureRegion = NSMenuItem(title: "Chụp một vùng màn hình", action: #selector(startScreenshot), keyEquivalent: "s")
         captureRegion.keyEquivalentModifierMask = [.option, .shift]
         captureRegion.target = self
         menu.addItem(captureRegion)
 
         menu.addItem(.separator())
 
-        let toggleText = NSMenuItem(title: "Bật popup khi bôi đen text", action: #selector(toggleTextSelection), keyEquivalent: "")
+        let toggleText = NSMenuItem(title: "Hiện thanh nổi khi bôi đen text", action: #selector(toggleTextSelection), keyEquivalent: "")
         toggleText.target = self
         toggleText.state = settings.enableTextSelectionPopup ? .on : .off
         menu.addItem(toggleText)
 
-        let toggleRightDrag = NSMenuItem(title: "Bật chuột phải kéo chụp ảnh", action: #selector(toggleRightDrag), keyEquivalent: "")
+        let toggleRightDrag = NSMenuItem(title: "Kéo chuột phải để chụp", action: #selector(toggleRightDrag), keyEquivalent: "")
         toggleRightDrag.target = self
         toggleRightDrag.state = settings.enableRightDragScreenshot ? .on : .off
         menu.addItem(toggleRightDrag)
@@ -121,26 +119,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !discovery.ccxProfiles.isEmpty {
             let sub = NSMenu()
             for profile in discovery.ccxProfiles {
-                let mark = profile.isHealthy ? "●" : "○"
-                let title = "\(mark) \(profile.name) · \((profile.plan ?? "").uppercased()) · \(profile.statusText)"
+                let title = "\(profile.name) · \(profile.statusText)"
                 let item = NSMenuItem(title: title, action: #selector(selectCCXProfile(_:)), keyEquivalent: "")
                 item.target = self
                 item.representedObject = profile.name
-                item.state = (settings.selectedCCXProfile == profile.name) ? .on : .off
+                item.state = (discovery.activeCCXProfile()?.name == profile.name) ? .on : .off
                 sub.addItem(item)
             }
-            let ccxMenu = NSMenuItem(title: "Tài khoản Claude (ccx)", action: nil, keyEquivalent: "")
+            let ccxMenu = NSMenuItem(title: "Tài khoản Claude", action: nil, keyEquivalent: "")
             ccxMenu.submenu = sub
             menu.addItem(ccxMenu)
         }
 
         menu.addItem(.separator())
 
-        let settingsItem = NSMenuItem(title: "Cài đặt & Quyền hệ thống…", action: #selector(openSettingsWindow), keyEquivalent: ",")
+        let settingsItem = NSMenuItem(title: "Cài đặt…", action: #selector(openSettingsWindow), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
 
-        let refreshAI = NSMenuItem(title: "Làm mới trạng thái AI / ccx", action: #selector(refreshAIStatus), keyEquivalent: "r")
+        let refreshAI = NSMenuItem(title: "Làm mới quota", action: #selector(refreshAIStatus), keyEquivalent: "r")
         refreshAI.target = self
         menu.addItem(refreshAI)
 
@@ -153,45 +150,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.menu = menu
     }
 
-    private func createMenuBarIcon() -> NSImage {
-        let size = NSSize(width: 18, height: 18)
-        let img = NSImage(size: size, flipped: false) { rect in
-            NSColor.labelColor.setStroke()
-            NSColor.labelColor.setFill()
+    /// Highlighted text with a cursor at its end: the gesture that starts everything in this app.
+    static func createMenuBarIcon() -> NSImage {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: NSRect(x: 1, y: 3.5, width: 9.5, height: 4.6), xRadius: 1.2, yRadius: 1.2).fill()
 
-            // Crisp cursor arrow
+            let points: [(CGFloat, CGFloat)] = [(0, 0), (0, 17), (4, 13.2), (6.6, 19.2), (9.2, 18.1), (6.7, 12.2), (12, 12.2)]
             let cursor = NSBezierPath()
-            cursor.move(to: NSPoint(x: 3.5, y: 15.2))
-            cursor.line(to: NSPoint(x: 3.5, y: 3.8))
-            cursor.line(to: NSPoint(x: 7.2, y: 7.0))
-            cursor.line(to: NSPoint(x: 9.4, y: 2.6))
-            cursor.line(to: NSPoint(x: 11.1, y: 3.4))
-            cursor.line(to: NSPoint(x: 8.9, y: 7.8))
-            cursor.line(to: NSPoint(x: 13.0, y: 8.3))
+            for (index, point) in points.enumerated() {
+                let position = NSPoint(x: 8 + point.0 * 0.6, y: 5.4 + point.1 * 0.6)
+                index == 0 ? cursor.move(to: position) : cursor.line(to: position)
+            }
             cursor.close()
+            // Cut a gap around the cursor so it reads as a separate shape in one color
+            cursor.lineWidth = 1.8
+            cursor.lineJoinStyle = .round
+            NSGraphicsContext.current?.compositingOperation = .destinationOut
+            cursor.stroke()
+            NSGraphicsContext.current?.compositingOperation = .sourceOver
             cursor.fill()
-
-            // Tiny 4-point AI sparkle at top-right
-            let spark = NSBezierPath()
-            let cx: CGFloat = 14.0
-            let cy: CGFloat = 13.6
-            let rOut: CGFloat = 3.1
-            let rIn: CGFloat = 0.9
-            spark.move(to: NSPoint(x: cx, y: cy + rOut))
-            spark.line(to: NSPoint(x: cx + rIn, y: cy + rIn))
-            spark.line(to: NSPoint(x: cx + rOut, y: cy))
-            spark.line(to: NSPoint(x: cx + rIn, y: cy - rIn))
-            spark.line(to: NSPoint(x: cx, y: cy - rOut))
-            spark.line(to: NSPoint(x: cx - rIn, y: cy - rIn))
-            spark.line(to: NSPoint(x: cx - rOut, y: cy))
-            spark.line(to: NSPoint(x: cx - rIn, y: cy + rIn))
-            spark.close()
-            spark.fill()
-
             return true
         }
-        img.isTemplate = true
-        return img
+        image.isTemplate = true
+        return image
+    }
+
+    /// Never visible (accessory app), but ⌘C, ⌘V, ⌘A and ⌘Z only reach text views through a menu.
+    static func makeMainMenu() -> NSMenu {
+        let edit = NSMenu(title: "Sửa")
+        edit.addItem(withTitle: "Hoàn tác", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Làm lại", action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cắt", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Dán", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Chọn tất cả", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let window = NSMenu(title: "Cửa sổ")
+        window.addItem(withTitle: "Đóng", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+
+        let main = NSMenu()
+        // The first item is always the app menu
+        for submenu in [NSMenu(title: "CursorAI"), edit, window] {
+            let item = NSMenuItem(title: submenu.title, action: nil, keyEquivalent: "")
+            item.submenu = submenu
+            main.addItem(item)
+        }
+        return main
     }
 
     // MARK: - Actions
@@ -226,21 +231,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func openSettingsWindow() {
-        if let existing = settingsWindow {
-            NSApp.activate(ignoringOtherApps: true)
-            existing.makeKeyAndOrderFront(nil)
-            return
+        PermissionService.shared.refresh()
+        if settingsWindow == nil {
+            let tabs = SettingsTab.makeController()
+            let window = NSWindow(contentViewController: tabs)
+            window.title = "CursorAI"
+            window.styleMask = [.titled, .closable, .miniaturizable]
+            window.toolbarStyle = .preference
+            window.isReleasedWhenClosed = false
+            window.center()
+            settingsTabs = tabs
+            settingsWindow = window
         }
-
-        let hosting = NSHostingController(rootView: SettingsView())
-        let win = NSWindow(contentViewController: hosting)
-        win.title = "CursorAI — Cài đặt"
-        win.styleMask = [.titled, .closable, .miniaturizable]
-        win.center()
-        win.isReleasedWhenClosed = false
+        if !PermissionService.shared.accessibilityGranted {
+            settingsTabs?.selectedTabViewItemIndex = SettingsTab.permissions.rawValue
+        }
         NSApp.activate(ignoringOtherApps: true)
-        win.makeKeyAndOrderFront(nil)
-        self.settingsWindow = win
+        settingsWindow?.makeKeyAndOrderFront(nil)
     }
 
     @objc private func quitApp() {

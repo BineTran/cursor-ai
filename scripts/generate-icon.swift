@@ -30,85 +30,60 @@ func renderIcon(size: Int) -> Data {
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
     let ctx = NSGraphicsContext.current!.cgContext
 
-    // Background macOS squircle with deep indigo -> electric cyan gradient
-    let inset = s * 0.08
-    let cardRect = CGRect(x: inset, y: inset, width: s - inset * 2, height: s - inset * 2)
-    let radius = s * 0.22
-    let bgPath = CGPath(roundedRect: cardRect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+    // Drawn on a 1024 grid with the origin at the top left
+    ctx.scaleBy(x: s / 1024, y: s / 1024)
+    ctx.translateBy(x: 0, y: 1024)
+    ctx.scaleBy(x: 1, y: -1)
 
-    ctx.saveGState()
-    ctx.addPath(bgPath)
-    ctx.clip()
+    func fill(_ rect: CGRect, radius: CGFloat, _ color: NSColor) {
+        color.setFill()
+        NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+    }
+    func color(_ hex: Int) -> NSColor {
+        NSColor(
+            srgbRed: CGFloat(hex >> 16 & 0xff) / 255, green: CGFloat(hex >> 8 & 0xff) / 255,
+            blue: CGFloat(hex & 0xff) / 255, alpha: 1
+        )
+    }
+    func cursor(x: CGFloat, y: CGFloat, scale: CGFloat, outline: CGFloat) {
+        let points: [(CGFloat, CGFloat)] = [(0, 0), (0, 17), (4, 13.2), (6.6, 19.2), (9.2, 18.1), (6.7, 12.2), (12, 12.2)]
+        let path = NSBezierPath()
+        for (index, point) in points.enumerated() {
+            let position = NSPoint(x: x + point.0 * scale, y: y + point.1 * scale)
+            index == 0 ? path.move(to: position) : path.line(to: position)
+        }
+        path.close()
+        path.lineJoinStyle = .round
+        path.lineWidth = outline * scale
+        NSColor.white.setStroke()
+        path.stroke()
+        color(0x111111).setFill()
+        path.fill()
+    }
 
-    let colors = [
-        NSColor(calibratedRed: 0.11, green: 0.12, blue: 0.22, alpha: 1.0).cgColor,
-        NSColor(calibratedRed: 0.23, green: 0.25, blue: 0.62, alpha: 1.0).cgColor,
-        NSColor(calibratedRed: 0.17, green: 0.56, blue: 0.88, alpha: 1.0).cgColor
-    ] as CFArray
-    let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0.0, 0.55, 1.0])!
-    ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: s), end: CGPoint(x: s, y: 0), options: [])
+    // Light plate with a hairline so it holds its edge on white
+    fill(CGRect(x: 100, y: 100, width: 824, height: 824), radius: 185, color(0xf7f8fa))
+    let edge = NSBezierPath(roundedRect: CGRect(x: 104, y: 104, width: 816, height: 816), xRadius: 181, yRadius: 181)
+    edge.lineWidth = 8
+    NSColor(white: 0, alpha: 0.12).setStroke()
+    edge.stroke()
 
-    // Soft top-right radial glow
-    let glowColors = [
-        NSColor(calibratedRed: 0.58, green: 0.82, blue: 1.0, alpha: 0.45).cgColor,
-        NSColor(calibratedRed: 0.58, green: 0.82, blue: 1.0, alpha: 0.0).cgColor
-    ] as CFArray
-    let glow = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: glowColors, locations: [0, 1])!
-    ctx.drawRadialGradient(
-        glow,
-        startCenter: CGPoint(x: s * 0.74, y: s * 0.74),
-        startRadius: 0,
-        endCenter: CGPoint(x: s * 0.74, y: s * 0.74),
-        endRadius: s * 0.42,
-        options: []
-    )
-    ctx.restoreGState()
-
-    // Inner subtle border
-    ctx.saveGState()
-    ctx.addPath(bgPath)
-    ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.24).cgColor)
-    ctx.setLineWidth(max(1.0, s * 0.015))
-    ctx.strokePath()
-    ctx.restoreGState()
-
-    // Crisp white cursor pointer
-    ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -s * 0.02), blur: s * 0.06, color: NSColor.black.withAlphaComponent(0.35).cgColor)
-    let cursor = CGMutablePath()
-    cursor.move(to: CGPoint(x: s * 0.27, y: s * 0.77))
-    cursor.addLine(to: CGPoint(x: s * 0.27, y: s * 0.27))
-    cursor.addLine(to: CGPoint(x: s * 0.42, y: s * 0.41))
-    cursor.addLine(to: CGPoint(x: s * 0.51, y: s * 0.22))
-    cursor.addLine(to: CGPoint(x: s * 0.59, y: s * 0.26))
-    cursor.addLine(to: CGPoint(x: s * 0.50, y: s * 0.45))
-    cursor.addLine(to: CGPoint(x: s * 0.68, y: s * 0.47))
-    cursor.closeSubpath()
-    ctx.addPath(cursor)
-    ctx.setFillColor(NSColor.white.cgColor)
-    ctx.fillPath()
-    ctx.restoreGState()
-
-    // 4-point glowing AI sparkle
-    ctx.saveGState()
-    let cx = s * 0.71
-    let cy = s * 0.71
-    let rOut = s * 0.145
-    let rIn = s * 0.042
-    let spark = CGMutablePath()
-    spark.move(to: CGPoint(x: cx, y: cy + rOut))
-    spark.addLine(to: CGPoint(x: cx + rIn, y: cy + rIn))
-    spark.addLine(to: CGPoint(x: cx + rOut, y: cy))
-    spark.addLine(to: CGPoint(x: cx + rIn, y: cy - rIn))
-    spark.addLine(to: CGPoint(x: cx, y: cy - rOut))
-    spark.addLine(to: CGPoint(x: cx - rIn, y: cy - rIn))
-    spark.addLine(to: CGPoint(x: cx - rOut, y: cy))
-    spark.addLine(to: CGPoint(x: cx - rIn, y: cy + rIn))
-    spark.closeSubpath()
-    ctx.addPath(spark)
-    ctx.setFillColor(NSColor(calibratedRed: 0.90, green: 0.97, blue: 1.0, alpha: 1.0).cgColor)
-    ctx.fillPath()
-    ctx.restoreGState()
+    if size <= 16 {
+        // Text lines turn to mush at 16 px: keep only the highlight and the cursor
+        fill(CGRect(x: 190, y: 270, width: 470, height: 230), radius: 30, color(0x0a6cff))
+        cursor(x: 470, y: 370, scale: 24, outline: 3.4)
+    } else {
+        for line in [
+            CGRect(x: 222, y: 262, width: 580, height: 54),
+            CGRect(x: 222, y: 606, width: 250, height: 54),
+            CGRect(x: 222, y: 736, width: 190, height: 54)
+        ] {
+            fill(line, radius: 27, color(0xc3c8cf))
+        }
+        fill(CGRect(x: 190, y: 388, width: 410, height: 146), radius: 16, color(0x0a6cff))
+        fill(CGRect(x: 222, y: 434, width: 330, height: 54), radius: 27, .white)
+        cursor(x: 560, y: 452, scale: 19.5, outline: 2.6)
+    }
 
     NSGraphicsContext.restoreGraphicsState()
     return rep.representation(using: .png, properties: [:])!

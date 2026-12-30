@@ -136,6 +136,11 @@ final class ChatFloatingPanel: NSPanel {
     override func cancelOperation(_ sender: Any?) {
         onEscape?()
     }
+
+    /// ⌘W: a borderless panel has no close button, so AppKit would only beep.
+    override func performClose(_ sender: Any?) {
+        onEscape?()
+    }
 }
 
 // MARK: - Full-Screen Region Selection Overlay Window

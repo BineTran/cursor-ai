@@ -2,43 +2,53 @@
 import AppKit
 import SwiftUI
 
+/// Offscreen windows never become key; without this every control is drawn in its inactive gray.
+private final class KeyLookingWindow: NSWindow {
+    override var isKeyWindow: Bool { true }
+    override var isMainWindow: Bool { true }
+}
+
 /// `CursorAI --snapshots <dir>`: renders every state with sample data to PNG in Light and Dark,
-/// and runs a few self-checks. No event tap, no CLI calls, no network.
+/// and runs a few self-checks. Add `light`, `dark` or `checks` to run one part; parts can run in parallel.
+/// No event tap, no CLI calls, no network.
 @MainActor
 enum SnapshotRenderer {
     private(set) static var failures = 0
     private static var directory = URL(fileURLWithPath: ".")
 
-    static func run(directory path: String) {
+    static func run(directory path: String, part: String? = nil) {
         directory = URL(fileURLWithPath: path, isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         NSApp.setActivationPolicy(.prohibited)
         FloatingSurface.usesFlatFill = true
-        // Never touch the user's clipboard
-        ChatSessionStore.pasteboard = NSPasteboard(name: .init("CursorAI.snapshots"))
-
-        let settings = AppSettings.shared
-        let savedModel = settings.selectedModelID
-        let savedProfile = settings.selectedCCXProfile
+        // Never touch the user's clipboard or settings; the process id keeps parallel runs apart
+        let scratch = "CursorAI.snapshots.\(ProcessInfo.processInfo.processIdentifier)"
+        ChatSessionStore.pasteboard = NSPasteboard(name: .init(scratch))
+        AppSettings.store = UserDefaults(suiteName: scratch)!
         defer {
-            settings.selectedModelID = savedModel
-            settings.selectedCCXProfile = savedProfile
+            ChatSessionStore.pasteboard.releaseGlobally()
+            AppSettings.store.removePersistentDomain(forName: scratch)
         }
 
         loadSampleAccounts()
-        for name in [NSAppearance.Name.aqua, .darkAqua] {
-            let suffix = name == .aqua ? "light" : "dark"
+        for (suffix, name) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] where part == nil || part == suffix {
             let appearance = NSAppearance(named: name)!
             NSApp.appearance = appearance
             renderOverlays(suffix, appearance)
             renderChat(suffix, appearance)
+            renderSettings(suffix, appearance)
         }
         NSApp.appearance = nil
-        checkMarkdown()
-        checkRetry()
-        checkScrollFollower()
-        checkLiveScroll()
-        checkEditor()
+        if part == nil || part == "checks" {
+            renderSelection()
+            checkSettings()
+            checkMenu()
+            checkMarkdown()
+            checkRetry()
+            checkScrollFollower()
+            checkLiveScroll()
+            checkEditor()
+        }
         print(failures == 0 ? "All checks passed" : "\(failures) check(s) failed")
     }
 
@@ -47,7 +57,7 @@ enum SnapshotRenderer {
     private static func host(_ view: some View, size: NSSize?, _ appearance: NSAppearance?) -> NSWindow {
         let hosting = NSHostingView(rootView: view)
         let size = size ?? hosting.fittingSize
-        let window = NSWindow(
+        let window = KeyLookingWindow(
             contentRect: NSRect(origin: NSPoint(x: -20000, y: -20000), size: size),
             styleMask: [.borderless], backing: .buffered, defer: false
         )
@@ -336,7 +346,7 @@ enum SnapshotRenderer {
         let discovery = AIDiscoveryService.shared
         func quota(_ pct: Int) -> CCXQuotaWindow { CCXQuotaWindow(pct: pct, resetsAt: nil, locked: false) }
         func profile(_ name: String, _ plan: String, _ state: String, _ five: Int?, _ seven: Int?) -> CCXProfile {
-            CCXProfile(name: name, email: nil, plan: plan, state: state, running: 0,
+            CCXProfile(name: name, email: "\(name)@example.com", plan: plan, state: state, running: 0,
                        fiveHour: five.map(quota), sevenDay: seven.map(quota), tokenExpiresAt: nil, error: nil)
         }
         discovery.ccxProfiles = [
@@ -357,6 +367,64 @@ enum SnapshotRenderer {
             ProviderStatus(provider: .codex, isInstalled: true, isAuthenticated: true, binaryPath: "/usr/local/bin/codex", detail: "Đã đăng nhập"),
             ProviderStatus(provider: .gemini, isInstalled: true, isAuthenticated: false, binaryPath: "/usr/local/bin/gemini", detail: "Chưa đăng nhập")
         ]
+    }
+
+    // MARK: - Settings, selection, menu
+
+    private static func renderSettings(_ suffix: String, _ appearance: NSAppearance) {
+        AppSettings.shared.ignoredBundleIDsText = "com.apple.Safari, org.example.missing"
+        for tab in SettingsTab.allCases {
+            let view = tab.content.formStyle(.grouped).background(Color(nsColor: .windowBackgroundColor))
+            snapshot(view, "settings-\(tab)-\(suffix)", size: SettingsTab.size, appearance)
+        }
+        let icon = Image(nsImage: AppDelegate.createMenuBarIcon()).renderingMode(.template).resizable()
+        let sizes = HStack(spacing: 16) {
+            icon.frame(width: 18, height: 18)
+            icon.frame(width: 72, height: 72)
+        }
+        snapshot(sizes.padding(16).background(Color(nsColor: .windowBackgroundColor)), "menubar-\(suffix)", appearance)
+    }
+
+    private static func renderSelection() {
+        guard let screen = NSScreen.main else { return expect(false, "selection overlay needs a screen") }
+        let overlay = SelectionOverlayWindow(screen: screen)
+        overlay.isReleasedWhenClosed = false
+        overlay.appearance = NSAppearance(named: .aqua)
+        overlay.updateSelection(globalRect: NSRect(
+            x: screen.frame.midX - 210, y: screen.frame.midY - 90, width: 420, height: 180
+        ))
+        save(overlay, "selection")
+    }
+
+    private static func checkSettings() {
+        let settings = AppSettings.shared
+        settings.ignoredBundleIDsText = "com.a.One, com.b.Two\ncom.A.one"
+        expect(settings.ignoredBundleIDList == ["com.a.One", "com.b.Two"], "ignored apps: no duplicates")
+        settings.addIgnoredApps(["com.b.two", "com.c.Three"])
+        settings.removeIgnoredApp("COM.a.one")
+        expect(settings.ignoredBundleIDsText == "com.b.Two, com.c.Three", "ignored apps: add and remove")
+
+        settings.keepChatPinnedByDefault = false
+        let unpinned = !ChatSessionStore.shared.isPinned
+        settings.keepChatPinnedByDefault = true
+        expect(unpinned && ChatSessionStore.shared.isPinned, "pin setting applies at once")
+
+        let window = NSWindow(contentViewController: SettingsTab.makeController())
+        window.isReleasedWhenClosed = false
+        window.toolbarStyle = .preference
+        window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+        window.orderFrontRegardless()
+        settle()
+        let size = window.contentLayoutRect.size
+        expect(abs(size.width - SettingsTab.size.width) < 1 && abs(size.height - SettingsTab.size.height) < 1,
+               "settings window size (\(size))")
+        expect(window.toolbar?.items.count ?? 0 >= 3, "settings tabs are in the toolbar")
+        window.orderOut(nil)
+    }
+
+    private static func checkMenu() {
+        let keys = AppDelegate.makeMainMenu().items.flatMap { $0.submenu?.items ?? [] }.map(\.keyEquivalent)
+        expect(Set("zZxcvaw".map(String.init)).isSubset(of: keys), "main menu has the editing shortcuts")
     }
 
     private static let sampleText = "Khách bấm lại nút thanh toán khi trang phản hồi chậm, hệ thống tạo thêm một hoá đơn nữa. Email xác nhận gửi trễ hơn 10 phút."

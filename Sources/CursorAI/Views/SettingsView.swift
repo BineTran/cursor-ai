@@ -1,490 +1,445 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
-struct SettingsView: View {
-    @ObservedObject var settings = AppSettings.shared
-    @ObservedObject var discovery = AIDiscoveryService.shared
-    @ObservedObject var permissions = PermissionService.shared
+enum SettingsTab: Int, CaseIterable {
+    case ai, triggers, permissions
 
-    @State private var selectedTab: SettingsTab = .ai
-    @State private var refreshingProfile: String?
-    @State private var feedbackBanner: String?
-
-    enum SettingsTab: String, CaseIterable, Identifiable {
-        case ai = "AI & ccx"
-        case gestures = "Thao tác chuột"
-        case permissions = "Quyền hệ thống"
-
-        var id: String { rawValue }
-        var icon: String {
-            switch self {
-            case .ai: return "sparkles"
-            case .gestures: return "cursorarrow.click.2"
-            case .permissions: return "lock.shield"
-            }
+    var title: String {
+        switch self {
+        case .ai: return "AI"
+        case .triggers: return "Thao tác"
+        case .permissions: return "Quyền"
         }
     }
+
+    var symbol: String {
+        switch self {
+        case .ai: return "text.bubble"
+        case .triggers: return "cursorarrow.motionlines"
+        case .permissions: return "hand.raised"
+        }
+    }
+
+    static let size = NSSize(width: 520, height: 580)
+
+    @MainActor @ViewBuilder
+    var content: some View {
+        switch self {
+        case .ai: AISettingsView(settings: .shared, discovery: .shared)
+        case .triggers: TriggerSettingsView(settings: .shared)
+        case .permissions: PermissionSettingsView(permissions: .shared)
+        }
+    }
+
+    /// Toolbar tabs, like the Settings window of Mail or Safari.
+    @MainActor
+    static func makeController() -> NSTabViewController {
+        let tabs = NSTabViewController()
+        tabs.tabStyle = .toolbar
+        tabs.canPropagateSelectedChildViewControllerTitle = false
+        for tab in allCases {
+            let hosting = NSHostingController(rootView: AnyView(tab.content.formStyle(.grouped)))
+            hosting.sizingOptions = []
+            hosting.preferredContentSize = size
+            let item = NSTabViewItem(viewController: hosting)
+            item.label = tab.title
+            item.image = NSImage(systemSymbolName: tab.symbol, accessibilityDescription: nil)
+            tabs.addTabViewItem(item)
+        }
+        return tabs
+    }
+}
+
+/// Title with an optional explanation below it.
+private struct RowLabel: View {
+    let title: String
+    var note: String?
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Top segmented tab bar
-            HStack(spacing: 6) {
-                ForEach(SettingsTab.allCases) { tab in
-                    Button {
-                        selectedTab = tab
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: tab.icon)
-                                .font(.system(size: 12, weight: .semibold))
-                            Text(tab.rawValue)
-                                .font(.system(size: 12.5, weight: .medium))
-                        }
-                        .foregroundStyle(selectedTab == tab ? .white : .secondary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(
-                            selectedTab == tab
-                                ? Color.accentColor
-                                : Color.primary.opacity(0.06)
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                Spacer()
-
-                if !permissions.allGranted {
-                    Button {
-                        selectedTab = .permissions
-                    } label: {
-                        Label("Cần cấp quyền", systemImage: "exclamationmark.triangle.fill")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(.orange)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(Color.orange.opacity(0.14))
-                            .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-
-            Divider()
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    switch selectedTab {
-                    case .ai:
-                        aiSubscriptionsTab
-                    case .gestures:
-                        gesturesTab
-                    case .permissions:
-                        permissionsTab
-                    }
-                }
-                .padding(18)
-            }
-        }
-        .frame(width: 560, height: 500)
-        .onAppear {
-            permissions.refresh()
-            if !permissions.accessibilityGranted {
-                selectedTab = .permissions
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+            if let note {
+                Text(note)
+                    .font(Theme.Typo.small)
+                    .foregroundStyle(Theme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
+}
 
-    // MARK: - Tab 1: AI & ccx Subscriptions
+// MARK: - AI
 
-    private var aiSubscriptionsTab: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Local AI Subscriptions")
-                        .font(.headline)
-                    Text("Tự động nhận diện `ccx` (Claude), `codex` (ChatGPT) và `gemini` CLI trên máy.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+struct AISettingsView: View {
+    @ObservedObject var settings: AppSettings
+    @ObservedObject var discovery: AIDiscoveryService
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(AIProviderKind.allCases) { provider in
+                    LabeledContent(provider.shortName) { serviceStatus(provider) }
                 }
-                Spacer()
-                Button {
-                    Task { await discovery.refreshAll(forceCCXRefresh: true) }
-                } label: {
-                    HStack(spacing: 5) {
-                        if discovery.isRefreshing {
-                            ProgressView().controlSize(.mini)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                        Text("Làm mới")
+            } header: {
+                HStack {
+                    Text("Dịch vụ")
+                    Spacer()
+                    Button(discovery.isRefreshing ? "Đang kiểm tra…" : "Kiểm tra lại") {
+                        Task { await discovery.refreshAll(forceCCXRefresh: true) }
                     }
-                }
-                .disabled(discovery.isRefreshing)
-            }
-
-            if let feedbackBanner {
-                Text(feedbackBanner)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.accentColor.opacity(0.1))
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-            }
-
-            // Provider Overview Cards
-            VStack(spacing: 8) {
-                ForEach(discovery.providerStatuses) { status in
-                    HStack(spacing: 10) {
-                        Circle()
-                            .fill(status.isAuthenticated ? Color.green : (status.isInstalled ? Color.orange : Color.red))
-                            .frame(width: 9, height: 9)
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(status.provider.displayName)
-                                .font(.system(size: 13, weight: .semibold))
-                            Text(status.detail)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-
-                        Spacer()
-
-                        if let path = status.binaryPath {
-                            Text((path as NSString).lastPathComponent)
-                                .font(.system(size: 10.5, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Color.primary.opacity(0.06))
-                                .clipShape(Capsule())
-                        }
-                    }
-                    .padding(10)
-                    .background(Color.primary.opacity(0.04))
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .buttonStyle(QuietTextButtonStyle())
+                    .padding(.trailing, -Theme.Space.s)
+                    .disabled(discovery.isRefreshing)
                 }
             }
 
-            // ccx Profiles Section
             if !discovery.ccxProfiles.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Tài khoản Claude (`ccx`)")
-                        .font(.subheadline.weight(.semibold))
-
+                Section("Tài khoản Claude") {
                     ForEach(discovery.ccxProfiles) { profile in
-                        let isSelected = settings.selectedCCXProfile == profile.name
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 8) {
-                                Button {
-                                    settings.selectedCCXProfile = profile.name
-                                } label: {
-                                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-                                        .font(.system(size: 15))
-                                }
-                                .buttonStyle(.plain)
-
-                                VStack(alignment: .leading, spacing: 1) {
-                                    HStack(spacing: 6) {
-                                        Text(profile.name)
-                                            .font(.system(size: 13, weight: .semibold))
-                                        if let plan = profile.plan {
-                                            Text(plan.uppercased())
-                                                .font(.system(size: 9.5, weight: .bold))
-                                                .padding(.horizontal, 6)
-                                                .padding(.vertical, 1.5)
-                                                .background(Color.accentColor.opacity(0.16))
-                                                .foregroundStyle(Color.accentColor)
-                                                .clipShape(Capsule())
-                                        }
-                                        Text(profile.isHealthy ? "Sẵn sàng" : profile.state.capitalized)
-                                            .font(.system(size: 10, weight: .medium))
-                                            .foregroundStyle(profile.isHealthy ? .green : .orange)
-                                    }
-                                    if let email = profile.email {
-                                        Text(email)
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-
-                                Spacer()
-
-                                if !profile.isHealthy {
-                                    Button {
-                                        refreshingProfile = profile.name
-                                        Task {
-                                            let res = await discovery.refreshCCXToken(profileName: profile.name)
-                                            feedbackBanner = res.message
-                                            refreshingProfile = nil
-                                        }
-                                    } label: {
-                                        if refreshingProfile == profile.name {
-                                            ProgressView().controlSize(.mini)
-                                        } else {
-                                            Text("Refresh token")
-                                                .font(.caption)
-                                        }
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.small)
-                                }
-                            }
-
-                            if let five = profile.fiveHour?.pct, let seven = profile.sevenDay?.pct {
-                                HStack(spacing: 14) {
-                                    quotaBar(label: "5 giờ", pct: five)
-                                    quotaBar(label: "7 ngày", pct: seven)
-                                }
-                                .padding(.leading, 24)
-                            }
+                        AccountRow(
+                            profile: profile,
+                            isSelected: discovery.activeCCXProfile()?.name == profile.name,
+                            discovery: discovery
+                        ) {
+                            settings.selectedCCXProfile = profile.name
                         }
-                        .padding(10)
-                        .background(isSelected ? Color.accentColor.opacity(0.08) : Color.primary.opacity(0.04))
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(isSelected ? Color.accentColor.opacity(0.4) : Color.clear, lineWidth: 1)
-                        )
                     }
                 }
             }
 
-            // Default Model Picker
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Model mặc định")
-                    .font(.subheadline.weight(.semibold))
+            Section("Trả lời") {
                 Picker("Model mặc định", selection: $settings.selectedModelID) {
                     ForEach(discovery.availableModels) { model in
-                        Text("\(model.provider.shortName) — \(model.displayName)")
-                            .tag(model.id)
+                        Text(model.displayName).tag(model.id)
                     }
                 }
-                .labelsHidden()
-            }
-
-            // System Prompt
-            VStack(alignment: .leading, spacing: 6) {
-                Text("System Prompt")
-                    .font(.subheadline.weight(.semibold))
-                TextEditor(text: $settings.systemPrompt)
-                    .font(.system(size: 12))
-                    .frame(height: 68)
-                    .padding(6)
-                    .background(Color.primary.opacity(0.04))
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8)
-                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
-                    )
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Chỉ dẫn cho AI")
+                    TextEditor(text: $settings.systemPrompt)
+                        .font(Theme.Typo.body)
+                        .scrollContentBackground(.hidden)
+                        .padding(Theme.Space.xs)
+                        .frame(height: 84)
+                        .background(
+                            Color(nsColor: .textBackgroundColor),
+                            in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
+                                .strokeBorder(Theme.separator, lineWidth: 1)
+                        )
+                        .accessibilityLabel("Chỉ dẫn cho AI")
+                }
             }
         }
     }
 
-    private func quotaBar(label: String, pct: Int) -> some View {
-        let clamped = min(max(Double(pct), 0), 100) / 100.0
-        let barColor: Color = pct >= 85 ? .red : (pct >= 65 ? .orange : .green)
-        return VStack(alignment: .leading, spacing: 3) {
-            HStack {
-                Text(label)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text("\(pct)%")
-                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(barColor)
+    @ViewBuilder
+    private func serviceStatus(_ provider: AIProviderKind) -> some View {
+        if let status = discovery.status(for: provider) {
+            let detail = status.detail.replacingOccurrences(of: "`", with: "")
+            if status.isInstalled, status.isAuthenticated {
+                Text(detail).foregroundStyle(Theme.secondaryText)
+            } else {
+                WarningLabel(text: detail)
             }
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.primary.opacity(0.1))
-                    Capsule().fill(barColor).frame(width: geo.size.width * clamped)
-                }
-            }
-            .frame(height: 5)
+        } else {
+            Text("Đang kiểm tra…").foregroundStyle(Theme.secondaryText)
         }
     }
+}
 
-    // MARK: - Tab 2: Gestures & Shortcuts
+private struct AccountRow: View {
+    let profile: CCXProfile
+    let isSelected: Bool
+    @ObservedObject var discovery: AIDiscoveryService
+    let onSelect: () -> Void
 
-    private var gesturesTab: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            GroupBox("Bôi đen văn bản (Highlight → Mini Chat)") {
-                VStack(alignment: .leading, spacing: 10) {
-                    Toggle("Hiện thanh nổi khi bôi đen đoạn text", isOn: $settings.enableTextSelectionPopup)
-                    Toggle("Dùng fallback ⌘C không làm mất Clipboard cho Electron/Web app", isOn: $settings.enableClipboardFallback)
-                        .disabled(!settings.enableTextSelectionPopup)
-                    Toggle("Ghim khung chat nổi khi click ra ngoài", isOn: $settings.keepChatPinnedByDefault)
-                }
-                .padding(6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
+    @State private var isRefreshing = false
+    @State private var refreshError: String?
 
-            GroupBox("Chuột phải kéo chụp vùng màn hình") {
-                VStack(alignment: .leading, spacing: 12) {
-                    Toggle("Bật nhấn chuột phải + kéo để chọn vùng chụp gửi AI", isOn: $settings.enableRightDragScreenshot)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Phím bổ trợ (nếu muốn tránh đụng app khác)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Picker("Phím bổ trợ", selection: $settings.rightDragModifier) {
-                            ForEach(RightDragModifier.allCases) { mod in
-                                Text(mod.displayName).tag(mod)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: Theme.Space.m) {
+                Button(action: onSelect) {
+                    HStack(spacing: Theme.Space.s) {
+                        Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
+                            .foregroundStyle(isSelected ? Color.accentColor : Theme.secondaryText)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(profile.name)
+                                if let plan = profile.plan, !plan.isEmpty {
+                                    Text(plan.capitalized)
+                                        .font(Theme.Typo.small)
+                                        .foregroundStyle(Theme.secondaryText)
+                                }
+                            }
+                            if let email = profile.email, !email.isEmpty {
+                                Text(email)
+                                    .font(Theme.Typo.small)
+                                    .foregroundStyle(Theme.secondaryText)
+                                    .truncationMode(.middle)
                             }
                         }
-                        .labelsHidden()
-                        .disabled(!settings.enableRightDragScreenshot)
+                        .lineLimit(1)
+                        Spacer(minLength: 0)
                     }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
 
-                    VStack(alignment: .leading, spacing: 4) {
+                if profile.isHealthy {
+                    VStack(spacing: Theme.Space.xs) {
+                        quota("5 giờ", profile.fiveHour?.pct)
+                        quota("7 ngày", profile.sevenDay?.pct)
+                    }
+                } else {
+                    WarningLabel(text: profile.statusText).font(Theme.Typo.label)
+                    Button(isRefreshing ? "Đang làm mới…" : "Làm mới token", action: refresh)
+                        .disabled(isRefreshing)
+                }
+            }
+            if let refreshError {
+                Text(refreshError)
+                    .font(Theme.Typo.small)
+                    .foregroundStyle(Theme.warning)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func quota(_ label: String, _ pct: Int?) -> some View {
+        if let pct {
+            HStack(spacing: 6) {
+                Text(label).frame(width: 42, alignment: .leading)
+                ProgressView(value: Double(min(max(pct, 0), 100)), total: 100)
+                    .progressViewStyle(QuotaBarStyle(
+                        color: pct >= 85 ? Color(nsColor: .systemRed) : pct >= 65 ? Color(nsColor: .systemOrange) : .secondary
+                    ))
+                    .frame(width: 84)
+                Text("\(pct)%").frame(width: 36, alignment: .trailing)
+            }
+            .font(Theme.Typo.small)
+            .monospacedDigit()
+            .foregroundStyle(Theme.secondaryText)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Đã dùng \(pct)% quota \(label)")
+        }
+    }
+
+    private func refresh() {
+        isRefreshing = true
+        refreshError = nil
+        Task {
+            let result = await discovery.refreshCCXToken(profileName: profile.name)
+            isRefreshing = false
+            if !result.success {
+                refreshError = result.message.isEmpty ? "Không làm mới được token." : result.message
+            }
+        }
+    }
+}
+
+/// The system bar ignores the tint in inactive windows, which would hide the warning colors.
+private struct QuotaBarStyle: ProgressViewStyle {
+    let color: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        GeometryReader { geometry in
+            Capsule().fill(Theme.separator)
+            Capsule().fill(color).frame(width: geometry.size.width * (configuration.fractionCompleted ?? 0))
+        }
+        .frame(height: 4)
+    }
+}
+
+// MARK: - Triggers
+
+struct TriggerSettingsView: View {
+    @ObservedObject var settings: AppSettings
+    @State private var selectedApp: String?
+
+    var body: some View {
+        Form {
+            Section("Bôi đen text") {
+                Toggle("Hiện thanh nổi khi bôi đen text", isOn: $settings.enableTextSelectionPopup)
+                Toggle(isOn: $settings.enableClipboardFallback) {
+                    RowLabel(
+                        title: "Hỗ trợ app Electron và web",
+                        note: "Dùng ⌘C khi app không cho đọc trực tiếp, sau đó trả lại clipboard cũ."
+                    )
+                }
+                .disabled(!settings.enableTextSelectionPopup)
+            }
+
+            Section("Kéo chuột phải để chụp") {
+                Toggle("Bật kéo chuột phải để chụp một vùng", isOn: $settings.enableRightDragScreenshot)
+                Group {
+                    Picker("Phím bổ trợ", selection: $settings.rightDragModifier) {
+                        ForEach(RightDragModifier.allCases) { Text($0.displayName).tag($0) }
+                    }
+                    LabeledContent {
                         HStack {
-                            Text("Ngưỡng khoảng cách kéo (phân biệt click chuột phải & kéo)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Spacer()
+                            // No `step:` here: it would draw a tick mark for every value
+                            Slider(value: threshold, in: 6...36)
+                                .frame(width: 130)
+                                .accessibilityLabel("Khoảng kéo tối thiểu")
                             Text("\(Int(settings.rightDragThreshold)) px")
-                                .font(.system(size: 11.5, design: .monospaced))
+                                .monospacedDigit()
+                                .frame(width: 40, alignment: .trailing)
                         }
-                        Slider(value: $settings.rightDragThreshold, in: 6...36, step: 2)
-                            .disabled(!settings.enableRightDragScreenshot)
+                    } label: {
+                        RowLabel(
+                            title: "Khoảng kéo tối thiểu",
+                            note: "Kéo ngắn hơn mức này thì vẫn là click chuột phải."
+                        )
                     }
                 }
-                .padding(6)
+                .disabled(!settings.enableRightDragScreenshot)
+            }
+
+            Section("Không chạy trong các app này") {
+                ForEach(ignoredApps, id: \.self) { bundleID in
+                    IgnoredAppRow(bundleID: bundleID, isSelected: selectedApp == bundleID) {
+                        selectedApp = selectedApp == bundleID ? nil : bundleID
+                    }
+                }
+                HStack(spacing: Theme.Space.xs) {
+                    IconButton(symbol: "plus", label: "Thêm app", side: 22, action: addApps)
+                    IconButton(symbol: "minus", label: "Xoá app đang chọn", side: 22, action: removeSelected)
+                        .disabled(selectedApp == nil)
+                }
+            }
+
+            Section("Khung chat") {
+                Toggle("Giữ khung chat mở khi bấm ra ngoài", isOn: $settings.keepChatPinnedByDefault)
+                LabeledContent("Mở hoặc ẩn khung chat", value: "⌥ Space")
+                LabeledContent("Chụp một vùng màn hình", value: "⌥ ⇧ S")
+            }
+        }
+    }
+
+    private var threshold: Binding<Double> {
+        Binding(
+            get: { settings.rightDragThreshold },
+            set: { settings.rightDragThreshold = ($0 / 2).rounded() * 2 }
+        )
+    }
+
+    private var ignoredApps: [String] { settings.ignoredBundleIDList }
+
+    private func addApps() {
+        let panel = NSOpenPanel()
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowedContentTypes = [.application]
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Thêm"
+        panel.message = "Chọn app mà CursorAI không nên chạy"
+        guard panel.runModal() == .OK else { return }
+        settings.addIgnoredApps(panel.urls.compactMap { Bundle(url: $0)?.bundleIdentifier })
+    }
+
+    private func removeSelected() {
+        guard let selectedApp else { return }
+        settings.removeIgnoredApp(selectedApp)
+        self.selectedApp = nil
+    }
+}
+
+private struct IgnoredAppRow: View {
+    let bundleID: String
+    let isSelected: Bool
+    let onSelect: () -> Void
+
+    var body: some View {
+        let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+        Button(action: onSelect) {
+            HStack(spacing: Theme.Space.s) {
+                if let url {
+                    Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                        .resizable()
+                        .frame(width: 20, height: 20)
+                        .accessibilityHidden(true)
+                    Text(FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: ""))
+                } else {
+                    Image(systemName: "app.dashed")
+                        .frame(width: 20, height: 20)
+                        .accessibilityHidden(true)
+                    Text(bundleID)
+                }
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(isSelected ? Theme.onAccent : Color.primary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(bundleID)
+        .listRowBackground(isSelected ? Color.accentColor : nil)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+// MARK: - Permissions
+
+struct PermissionSettingsView: View {
+    @ObservedObject var permissions: PermissionService
+
+    var body: some View {
+        Form {
+            Section {
+                row(
+                    "Trợ năng (Accessibility)",
+                    note: "Để biết khi nào bạn bôi đen text hoặc kéo chuột phải.",
+                    granted: permissions.accessibilityGranted,
+                    request: permissions.requestAccessibilityPrompt
+                )
+                row(
+                    "Ghi màn hình (Screen Recording)",
+                    note: "Để chụp đúng vùng bạn kéo chọn.",
+                    granted: permissions.screenRecordingGranted,
+                    request: permissions.requestScreenRecordingPrompt
+                )
+            } header: {
+                Text("Quyền trên macOS")
+            } footer: {
+                VStack(alignment: .leading, spacing: Theme.Space.m) {
+                    Text("Đã cấp mà vẫn báo thiếu? Xoá CursorAI khỏi danh sách trong System Settings rồi thêm lại.")
+                        .font(Theme.Typo.small)
+                        .foregroundStyle(Theme.secondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Kiểm tra lại", action: recheck)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-
-            GroupBox("Danh sách app bỏ qua (Bundle ID, cách nhau dấu phẩy)") {
-                VStack(alignment: .leading, spacing: 6) {
-                    TextField("org.blenderfoundation.blender, com.figma.Desktop", text: $settings.ignoredBundleIDsText)
-                        .textFieldStyle(.roundedBorder)
-                    Text("Ví dụ các app thiết kế/3D dùng chuột phải để xoay camera.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(6)
-            }
-
-            GroupBox("Phím tắt toàn hệ thống") {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Mở / ẩn nhanh khung Chat AI")
-                        Spacer()
-                        Text("⌥ Space")
-                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 2)
-                            .background(Color.primary.opacity(0.08))
-                            .clipShape(RoundedRectangle(cornerRadius: 5))
-                    }
-                    HStack {
-                        Text("Chọn vùng màn hình chụp gửi AI")
-                        Spacer()
-                        Text("⌥ ⇧ S")
-                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 2)
-                            .background(Color.primary.opacity(0.08))
-                            .clipShape(RoundedRectangle(cornerRadius: 5))
-                    }
-                }
-                .padding(6)
-            }
+        }
+        .onAppear(perform: permissions.refresh)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            permissions.refresh()
         }
     }
 
-    // MARK: - Tab 3: Permissions
-
-    private var permissionsTab: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Quyền cần thiết trên macOS")
-                .font(.headline)
-            Text("Để bắt sự kiện bôi đen văn bản, chuột phải kéo trên mọi ứng dụng và chụp vùng màn hình, CursorAI cần 2 quyền sau:")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            permissionCard(
-                title: "Accessibility (Trợ năng)",
-                description: "Bắt sự kiện bôi đen text, đọc đoạn text đang chọn và nhận diện thao tác chuột phải kéo.",
-                granted: permissions.accessibilityGranted,
-                buttonTitle: "Cấp quyền Accessibility"
-            ) {
-                permissions.requestAccessibilityPrompt()
+    private func row(_ title: String, note: String, granted: Bool, request: @escaping () -> Void) -> some View {
+        LabeledContent {
+            if granted {
+                Label("Đã cấp", systemImage: "checkmark").foregroundStyle(Theme.secondaryText)
+            } else {
+                Button("Cấp quyền…", action: request).buttonStyle(.borderedProminent)
             }
-
-            permissionCard(
-                title: "Screen Recording (Ghi màn hình)",
-                description: "Chụp chính xác vùng màn hình bạn kéo chọn để gửi trực tiếp cho AI phân tích.",
-                granted: permissions.screenRecordingGranted,
-                buttonTitle: "Cấp quyền Screen Recording"
-            ) {
-                permissions.requestScreenRecordingPrompt()
-            }
-
-            HStack {
-                Button("Kiểm tra lại trạng thái quyền") {
-                    permissions.refresh()
-                    if permissions.accessibilityGranted {
-                        _ = GlobalEventMonitor.shared.start()
-                    }
-                }
-                Spacer()
-                if GlobalEventMonitor.shared.isRunning {
-                    Label("Bộ bắt chuột toàn hệ thống đang chạy", systemImage: "checkmark.circle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.green)
-                } else {
-                    Label("Đang chờ cấp quyền Accessibility", systemImage: "clock")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                }
-            }
-            .padding(.top, 4)
+        } label: {
+            RowLabel(title: title, note: note)
         }
     }
 
-    private func permissionCard(
-        title: String,
-        description: String,
-        granted: Bool,
-        buttonTitle: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: granted ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
-                .font(.system(size: 24))
-                .foregroundStyle(granted ? .green : .orange)
-
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(title)
-                        .font(.system(size: 13.5, weight: .semibold))
-                    Text(granted ? "Đã cấp" : "Chưa cấp")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background((granted ? Color.green : Color.orange).opacity(0.15))
-                        .foregroundStyle(granted ? .green : .orange)
-                        .clipShape(Capsule())
-                }
-                Text(description)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer()
-
-            if !granted {
-                Button(buttonTitle, action: action)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-            }
+    private func recheck() {
+        permissions.refresh()
+        if permissions.accessibilityGranted {
+            _ = GlobalEventMonitor.shared.start()
         }
-        .padding(12)
-        .background(Color.primary.opacity(0.04))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }

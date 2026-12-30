@@ -5,7 +5,9 @@ import Foundation
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
 
-    private let defaults = UserDefaults.standard
+    /// Snapshot runs swap in a throwaway store before the first use.
+    static var store = UserDefaults.standard
+    private let defaults = AppSettings.store
 
     // MARK: - Trigger Settings
 
@@ -48,15 +50,34 @@ final class AppSettings: ObservableObject {
     }
 
     @Published var keepChatPinnedByDefault: Bool {
-        didSet { defaults.set(keepChatPinnedByDefault, forKey: Keys.keepChatPinnedByDefault) }
+        didSet {
+            defaults.set(keepChatPinnedByDefault, forKey: Keys.keepChatPinnedByDefault)
+            ChatSessionStore.shared.isPinned = keepChatPinnedByDefault
+        }
     }
 
     var ignoredBundleIDs: Set<String> {
-        let items = ignoredBundleIDsText
+        Set(ignoredBundleIDList.map { $0.lowercased() })
+    }
+
+    /// Same setting in the order and spelling the user entered, without duplicates.
+    var ignoredBundleIDList: [String] {
+        var seen = Set<String>()
+        return ignoredBundleIDsText
             .split(whereSeparator: { $0 == "," || $0 == "\n" })
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-            .filter { !$0.isEmpty }
-        return Set(items)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+    }
+
+    func addIgnoredApps(_ bundleIDs: [String]) {
+        ignoredBundleIDsText = (ignoredBundleIDList + bundleIDs).joined(separator: ", ")
+        ignoredBundleIDsText = ignoredBundleIDList.joined(separator: ", ")
+    }
+
+    func removeIgnoredApp(_ bundleID: String) {
+        ignoredBundleIDsText = ignoredBundleIDList
+            .filter { $0.lowercased() != bundleID.lowercased() }
+            .joined(separator: ", ")
     }
 
     private enum Keys {
