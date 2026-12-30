@@ -84,8 +84,16 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << EOF
 </plist>
 EOF
 
-echo "🔏 Ad-hoc code signing $APP_BUNDLE..."
-codesign --force --deep --sign - "$APP_BUNDLE"
+# macOS ties Accessibility and Screen Recording to the signature. An ad-hoc signature changes with
+# every build, so the permissions are lost; a fixed certificate keeps them.
+SIGN_IDENTITY="CursorAI Local"
+if ! security find-identity -p codesigning | grep -q "\"$SIGN_IDENTITY\""; then
+  SIGN_IDENTITY="-"
+  echo "⚠️  No \"CursorAI Local\" certificate: signing ad-hoc, permissions must be granted again after this build"
+  echo "   Run ./scripts/create-signing-cert.sh once to avoid that"
+fi
+echo "🔏 Code signing $APP_BUNDLE ($SIGN_IDENTITY)..."
+codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
 touch "$APP_BUNDLE"
 echo "✅ App ready: $APP_BUNDLE ($(du -sh "$APP_BUNDLE" | cut -f1))"
 
