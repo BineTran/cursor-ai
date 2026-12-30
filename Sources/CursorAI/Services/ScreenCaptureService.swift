@@ -1,7 +1,9 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import ImageIO
 import ScreenCaptureKit
+import UniformTypeIdentifiers
 
 enum CoordinateBridge {
     static var primaryScreenHeight: CGFloat {
@@ -34,15 +36,75 @@ enum CoordinateBridge {
 }
 
 struct CapturedScreenshot {
-    let pngData: Data
-    let image: NSImage
-    let pixelSize: CGSize
+    let cgImage: CGImage
+    /// In points.
+    let size: CGSize
+
+    var image: NSImage { NSImage(cgImage: cgImage, size: size) }
+
+    /// PNG for the chat and for saving, made off the main thread.
+    func encodedPNG() async -> (data: Data, size: CGSize)? {
+        let source = cgImage
+        return await Task.detached(priority: .userInitiated) {
+            source.pngData(maxDimension: 1600)
+        }.value
+    }
+}
+
+extension CGImage {
+    /// Scales down to `maxDimension` when larger; never scales up.
+    func pngData(maxDimension: CGFloat) -> (data: Data, size: CGSize)? {
+        guard let output = scaledDown(to: maxDimension) else { return nil }
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(destination, output, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return (data as Data, CGSize(width: output.width, height: output.height))
+    }
+
+    private func scaledDown(to maxDimension: CGFloat) -> CGImage? {
+        let scale = maxDimension / CGFloat(max(width, height))
+        guard scale < 1 else { return self }
+        // Keeping the screen's color space keeps the colors
+        let space = colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let ctx = CGContext(
+            data: nil,
+            width: max(1, Int((CGFloat(width) * scale).rounded())),
+            height: max(1, Int((CGFloat(height) * scale).rounded())),
+            bitsPerComponent: 8, bytesPerRow: 0, space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        ctx.interpolationQuality = .high
+        ctx.draw(self, in: CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height))
+        return ctx.makeImage()
+    }
 }
 
 @MainActor
 final class ScreenCaptureService {
     static let shared = ScreenCaptureService()
     private init() {}
+
+    /// The screen list fetched ahead for the next capture.
+    private var prepared: Task<SCShareableContent, Error>?
+
+    /// Call when a capture is likely, so it does not have to wait for the screen list.
+    func prepare() {
+        // Without the permission the request itself would make macOS ask, before the user chose anything
+        guard CGPreflightScreenCaptureAccess() else { return }
+        prepared = Task { try await Self.fetchContent() }
+    }
+
+    private static func fetchContent() async throws -> SCShareableContent {
+        try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+    }
+
+    /// Time WindowServer needs to clear our overlay when it cannot be left out of the picture.
+    private func waitForOverlayToClear() async {
+        try? await Task.sleep(nanoseconds: 60_000_000)
+    }
 
     /// Captures a region specified in AppKit global screen coordinates.
     func capture(appKitRect: NSRect) async -> CapturedScreenshot? {
@@ -55,13 +117,22 @@ final class ScreenCaptureService {
         }
 
         // Fallback: macOS built-in screencapture CLI
+        await waitForOverlayToClear()
         return await captureWithCLI(quartzRect: quartzRect)
     }
 
     private func captureWithScreenCaptureKit(quartzRect: CGRect) async -> CapturedScreenshot? {
         do {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             let center = CGPoint(x: quartzRect.midX, y: quartzRect.midY)
+            let ahead = try? await prepared?.value
+            prepared = nil
+            let content: SCShareableContent
+            // A display may have been plugged in or moved since
+            if let ahead, ahead.displays.contains(where: { $0.frame.contains(center) && $0.frame == CGDisplayBounds($0.displayID) }) {
+                content = ahead
+            } else {
+                content = try await Self.fetchContent()
+            }
             guard let display = content.displays.first(where: { $0.frame.contains(center) }) ?? content.displays.first else {
                 return nil
             }
@@ -71,6 +142,8 @@ final class ScreenCaptureService {
                 if let ownBundleID, app.bundleIdentifier == ownBundleID { return true }
                 return app.processID == ProcessInfo.processInfo.processIdentifier
             }
+
+            if ownApps.isEmpty { await waitForOverlayToClear() }
 
             let filter = SCContentFilter(display: display, excludingApplications: ownApps, exceptingWindows: [])
 
@@ -97,9 +170,7 @@ final class ScreenCaptureService {
             config.scalesToFit = false
 
             let cgImage = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-            let nsImage = NSImage(cgImage: cgImage, size: NSSize(width: localRect.width, height: localRect.height))
-            guard let encoded = nsImage.pngDataResized(maxDimension: 1600) else { return nil }
-            return CapturedScreenshot(pngData: encoded.data, image: nsImage, pixelSize: encoded.size)
+            return CapturedScreenshot(cgImage: cgImage, size: localRect.size)
         } catch {
             return nil
         }
@@ -128,11 +199,10 @@ final class ScreenCaptureService {
         defer { try? FileManager.default.removeItem(at: tmpURL) }
         guard success,
               let rawData = try? Data(contentsOf: tmpURL),
-              let nsImage = NSImage(data: rawData),
-              let encoded = nsImage.pngDataResized(maxDimension: 1600) else {
+              let cgImage = NSBitmapImageRep(data: rawData)?.cgImage else {
             return nil
         }
 
-        return CapturedScreenshot(pngData: encoded.data, image: nsImage, pixelSize: encoded.size)
+        return CapturedScreenshot(cgImage: cgImage, size: quartzRect.size)
     }
 }

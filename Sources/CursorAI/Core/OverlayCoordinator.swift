@@ -56,6 +56,7 @@ final class OverlayCoordinator {
         }
 
         monitor.onRegionDragStarted = { [weak self] start, current in
+            self?.dismissPill()
             self?.handleRegionDrag(start: start, current: current)
         }
 
@@ -108,9 +109,8 @@ final class OverlayCoordinator {
 
     // MARK: - Right-Click Drag Region Selection
 
+    /// Runs for every mouse move, so it only does what each move needs.
     private func handleRegionDrag(start: NSPoint, current: NSPoint) {
-        dismissPill()
-
         let rect = NSRect(
             x: min(start.x, current.x),
             y: min(start.y, current.y),
@@ -119,13 +119,17 @@ final class OverlayCoordinator {
         )
 
         let screen = CoordinateBridge.screenContaining(appKitPoint: current)
-        if selectionWindow == nil || selectionWindow?.screen != screen {
-            selectionWindow?.orderOut(nil)
-            selectionWindow = SelectionOverlayWindow(screen: screen)
-        }
+        let window = overlayWindow(on: screen)
+        window.updateSelection(globalRect: rect, frozen: false)
+        if !window.isVisible { window.orderFrontRegardless() }
+    }
 
-        selectionWindow?.updateSelection(globalRect: rect, frozen: false)
-        selectionWindow?.orderFrontRegardless()
+    private func overlayWindow(on screen: NSScreen) -> SelectionOverlayWindow {
+        if let window = selectionWindow, window.frame == screen.frame { return window }
+        selectionWindow?.orderOut(nil)
+        let window = SelectionOverlayWindow(screen: screen)
+        selectionWindow = window
+        return window
     }
 
     private func handleRegionDragFinished(rect: NSRect) {
@@ -158,6 +162,8 @@ final class OverlayCoordinator {
         )
 
         presentPill(view: view, preferredOriginBelow: true, anchor: anchor)
+        // After the overlay and the bar are on screen, so the list includes this app
+        ScreenCaptureService.shared.prepare()
     }
 
     // MARK: - Interactive Screenshot Mode (Hotkey ⌥⇧S or Button)
@@ -182,64 +188,58 @@ final class OverlayCoordinator {
 
     // MARK: - Screenshot Actions
 
-    private func captureFrozenRegionAndAskAI() {
+    /// Closes the selection, captures it and hands over the picture.
+    private func captureFrozenRegion(_ use: @escaping @MainActor (CapturedScreenshot, NSRect) async -> Void) {
         guard let rect = frozenRegionRect else { return }
-        let anchor = NSPoint(x: rect.midX, y: rect.midY)
         dismissPill()
         dismissSelectionOverlay()
 
         Task { @MainActor in
-            // Let WindowServer finish clearing overlay before capturing
-            try? await Task.sleep(nanoseconds: 60_000_000)
-            guard let shot = await ScreenCaptureService.shared.capture(appKitRect: rect),
-                  let image = ChatImage(png: shot.pngData, size: shot.pixelSize) else {
+            guard let shot = await ScreenCaptureService.shared.capture(appKitRect: rect) else {
                 showCaptureFailedToast()
                 return
             }
+            await use(shot, rect)
+        }
+    }
+
+    private func captureFrozenRegionAndAskAI() {
+        captureFrozenRegion { [weak self] shot, rect in
+            guard let self else { return }
+            guard let png = await shot.encodedPNG(), let image = ChatImage(png: png.data, size: png.size) else {
+                self.showCaptureFailedToast()
+                return
+            }
             ChatSessionStore.shared.resetForImage(image)
-            showChat(near: anchor)
+            self.showChat(near: NSPoint(x: rect.midX, y: rect.midY))
         }
     }
 
     private func captureFrozenRegionAndCopy() {
-        guard let rect = frozenRegionRect else { return }
-        dismissPill()
-        dismissSelectionOverlay()
-
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 60_000_000)
-            guard let shot = await ScreenCaptureService.shared.capture(appKitRect: rect) else {
-                showCaptureFailedToast()
-                return
-            }
+        captureFrozenRegion { [weak self] shot, _ in
             let pb = NSPasteboard.general
             pb.clearContents()
             pb.writeObjects([shot.image])
-            showToast("Đã copy ảnh vào clipboard")
+            self?.showToast("Đã copy ảnh vào clipboard")
         }
     }
 
     private func captureFrozenRegionAndSave() {
-        guard let rect = frozenRegionRect else { return }
-        dismissPill()
-        dismissSelectionOverlay()
-
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 60_000_000)
-            guard let shot = await ScreenCaptureService.shared.capture(appKitRect: rect) else {
-                showCaptureFailedToast()
+        captureFrozenRegion { [weak self] shot, _ in
+            guard let self else { return }
+            guard let png = await shot.encodedPNG() else {
+                self.showCaptureFailedToast()
                 return
             }
             let formatter = DateFormatter()
             formatter.dateFormat = "yyyy-MM-dd-HHmmss"
             let fileName = "CursorAI-\(formatter.string(from: Date())).png"
             let desktop = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop")
-            let fileURL = desktop.appendingPathComponent(fileName)
             do {
-                try shot.pngData.write(to: fileURL)
-                showToast("Đã lưu ảnh ra Desktop")
+                try png.data.write(to: desktop.appendingPathComponent(fileName))
+                self.showToast("Đã lưu ảnh ra Desktop")
             } catch {
-                showToast("Không lưu được ảnh. \(error.localizedDescription)", kind: .warning)
+                self.showToast("Không lưu được ảnh. \(error.localizedDescription)", kind: .warning)
             }
         }
     }

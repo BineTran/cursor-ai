@@ -181,16 +181,13 @@ final class SelectionOverlayWindow: NSWindow {
             width: globalRect.width,
             height: globalRect.height
         )
-        canvasView.selectionRect = localRect
-        canvasView.isFrozen = frozen
-        canvasView.needsDisplay = true
+        canvasView.show(localRect, frozen: frozen)
     }
 
     func enableInteractiveLeftDrag() {
         ignoresMouseEvents = false
         canvasView.interactiveMode = true
-        canvasView.selectionRect = .zero
-        canvasView.isFrozen = false
+        canvasView.show(.zero, frozen: false)
         canvasView.onFinished = { [weak self] localRect in
             guard let self else { return }
             let globalRect = NSRect(
@@ -201,8 +198,7 @@ final class SelectionOverlayWindow: NSWindow {
             )
             self.ignoresMouseEvents = true
             self.canvasView.interactiveMode = false
-            self.canvasView.isFrozen = true
-            self.canvasView.needsDisplay = true
+            self.canvasView.show(localRect, frozen: true)
             self.onInteractiveFinished?(globalRect)
         }
         canvasView.onCancelled = { [weak self] in
@@ -223,32 +219,102 @@ final class SelectionOverlayWindow: NSWindow {
     }
 }
 
+/// Draws with layers: a drag only moves them, so nothing on the full-screen canvas is painted again.
 private final class SelectionCanvasView: NSView {
-    var selectionRect: NSRect = .zero
-    var isFrozen: Bool = false
     var interactiveMode: Bool = false
     var onFinished: ((NSRect) -> Void)?
     var onCancelled: (() -> Void)?
 
     private var dragStart: NSPoint?
 
+    /// Below, above, left and right of the selection.
+    private let scrims = (0..<4).map { _ in CALayer() }
+    private let outerBorder = CALayer()
+    private let innerBorder = CALayer()
+    private let badge = CapsuleLabelLayer(
+        font: .monospacedDigitSystemFont(ofSize: 11, weight: .semibold), cornerRadius: 6, alpha: 0.88
+    )
+    private let hint = CapsuleLabelLayer(font: .systemFont(ofSize: 13, weight: .medium), cornerRadius: 8, alpha: 0.86)
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .never
+        // White 1pt border plus a dark line outside it, visible on any background
+        outerBorder.borderWidth = 1
+        outerBorder.borderColor = NSColor.black.withAlphaComponent(0.45).cgColor
+        innerBorder.borderWidth = 1
+        innerBorder.borderColor = NSColor.white.cgColor
+        hint.setText("Kéo để chọn vùng cần chụp. Nhấn Esc để hủy.", padding: NSSize(width: 14, height: 7), scale: 2)
+        for item in scrims + [outerBorder, innerBorder, badge, hint] {
+            layer?.addSublayer(item)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func show(_ rect: NSRect, frozen: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
+        let hasSelection = rect.width > 2 && rect.height > 2
+        let hole = hasSelection ? rect.intersection(bounds) : .zero
+        scrims[0].frame = hasSelection
+            ? NSRect(x: 0, y: 0, width: bounds.width, height: hole.minY)
+            : bounds
+        scrims[1].frame = NSRect(x: 0, y: hole.maxY, width: bounds.width, height: bounds.height - hole.maxY)
+        scrims[2].frame = NSRect(x: 0, y: hole.minY, width: hole.minX, height: hole.height)
+        scrims[3].frame = NSRect(x: hole.maxX, y: hole.minY, width: bounds.width - hole.maxX, height: hole.height)
+        let scrimColor = NSColor.black.withAlphaComponent(frozen ? 0.38 : 0.30).cgColor
+        for (index, scrim) in scrims.enumerated() {
+            scrim.backgroundColor = scrimColor
+            scrim.isHidden = !hasSelection && index > 0
+        }
+
+        outerBorder.isHidden = !hasSelection
+        innerBorder.isHidden = !hasSelection
+        badge.isHidden = !hasSelection
+        hint.isHidden = hasSelection || !interactiveMode
+
+        let scale = window?.backingScaleFactor ?? 2
+        guard hasSelection else {
+            hint.setScale(scale)
+            hint.frame.origin = NSPoint(x: (bounds.width - hint.frame.width) / 2, y: bounds.height - 90)
+            return
+        }
+
+        outerBorder.frame = rect.insetBy(dx: -2, dy: -2)
+        innerBorder.frame = rect.insetBy(dx: -1, dy: -1)
+
+        // Live dimensions badge
+        badge.setText(
+            "\(Int(rect.width.rounded())) × \(Int(rect.height.rounded()))",
+            padding: NSSize(width: 8, height: 4), scale: scale
+        )
+        let size = badge.frame.size
+        var y = rect.maxY + 8
+        if y + size.height > bounds.maxY - 8 {
+            y = rect.maxY - size.height - 8
+        }
+        badge.frame.origin = NSPoint(x: min(max(rect.minX, 8), bounds.maxX - size.width - 8), y: y)
+    }
+
     override func mouseDown(with event: NSEvent) {
         guard interactiveMode else { return }
         dragStart = convert(event.locationInWindow, from: nil)
-        selectionRect = .zero
-        needsDisplay = true
+        show(.zero, frozen: false)
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard interactiveMode, let start = dragStart else { return }
         let cur = convert(event.locationInWindow, from: nil)
-        selectionRect = NSRect(
+        show(NSRect(
             x: min(start.x, cur.x),
             y: min(start.y, cur.y),
             width: abs(cur.x - start.x),
             height: abs(cur.y - start.y)
-        )
-        needsDisplay = true
+        ), frozen: false)
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -262,8 +328,7 @@ private final class SelectionCanvasView: NSView {
             width: abs(cur.x - start.x),
             height: abs(cur.y - start.y)
         )
-        selectionRect = rect
-        needsDisplay = true
+        show(rect, frozen: false)
         if rect.width >= 16 && rect.height >= 16 {
             onFinished?(rect)
         } else {
@@ -279,100 +344,44 @@ private final class SelectionCanvasView: NSView {
     }
 
     override var acceptsFirstResponder: Bool { interactiveMode }
+}
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        ctx.clear(bounds)
+/// White text on a dark rounded bar.
+private final class CapsuleLabelLayer: CALayer {
+    private let label = CATextLayer()
+    private let font: NSFont
+    private var text = ""
 
-        // Neutral scrim with a clear cutout over selectionRect
-        let hasSelection = selectionRect.width > 2 && selectionRect.height > 2
-        let scrimPath = CGMutablePath()
-        scrimPath.addRect(bounds)
-        if hasSelection {
-            scrimPath.addRect(selectionRect)
-        }
-        ctx.addPath(scrimPath)
-        ctx.setFillColor(NSColor.black.withAlphaComponent(isFrozen ? 0.38 : 0.30).cgColor)
-        ctx.fillPath(using: .evenOdd)
-
-        guard hasSelection else {
-            if interactiveMode {
-                drawHintBanner(in: ctx)
-            }
-            return
-        }
-
-        // White 1pt border plus a dark line outside it, visible on any background
-        ctx.setLineWidth(1)
-        ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.45).cgColor)
-        ctx.stroke(selectionRect.insetBy(dx: -1.5, dy: -1.5))
-        ctx.setStrokeColor(NSColor.white.cgColor)
-        ctx.stroke(selectionRect.insetBy(dx: -0.5, dy: -0.5))
-
-        // Live dimensions badge
-        let label = "\(Int(selectionRect.width.rounded())) × \(Int(selectionRect.height.rounded()))"
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold),
-            .foregroundColor: NSColor.white
-        ]
-        let textSize = (label as NSString).size(withAttributes: attrs)
-        let padX: CGFloat = 8
-        let padY: CGFloat = 4
-        let badgeW = textSize.width + padX * 2
-        let badgeH = textSize.height + padY * 2
-
-        var badgeX = selectionRect.minX
-        var badgeY = selectionRect.maxY + 8
-        if badgeY + badgeH > bounds.maxY - 8 {
-            badgeY = selectionRect.maxY - badgeH - 8
-        }
-        badgeX = min(max(badgeX, 8), bounds.maxX - badgeW - 8)
-
-        let badgeRect = CGRect(x: badgeX, y: badgeY, width: badgeW, height: badgeH)
-        ctx.saveGState()
-        let badgePath = CGPath(roundedRect: badgeRect, cornerWidth: 6, cornerHeight: 6, transform: nil)
-        ctx.addPath(badgePath)
-        ctx.setFillColor(NSColor(calibratedWhite: 0.08, alpha: 0.88).cgColor)
-        ctx.fillPath()
-        ctx.addPath(badgePath)
-        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.18).cgColor)
-        ctx.setLineWidth(1)
-        ctx.strokePath()
-        ctx.restoreGState()
-
-        (label as NSString).draw(
-            at: NSPoint(x: badgeRect.origin.x + padX, y: badgeRect.origin.y + padY),
-            withAttributes: attrs
-        )
+    init(font: NSFont, cornerRadius: CGFloat, alpha: CGFloat) {
+        self.font = font
+        super.init()
+        self.cornerRadius = cornerRadius
+        backgroundColor = NSColor(calibratedWhite: 0.08, alpha: alpha).cgColor
+        borderWidth = 1
+        borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+        addSublayer(label)
     }
 
-    private func drawHintBanner(in ctx: CGContext) {
-        let label = "Kéo để chọn vùng cần chụp. Nhấn Esc để hủy."
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 13, weight: .medium),
-            .foregroundColor: NSColor.white
-        ]
-        let textSize = (label as NSString).size(withAttributes: attrs)
-        let pillW = textSize.width + 28
-        let pillH = textSize.height + 14
-        let rect = CGRect(
-            x: (bounds.width - pillW) / 2,
-            y: bounds.height - 90,
-            width: pillW,
-            height: pillH
-        )
-        let path = CGPath(roundedRect: rect, cornerWidth: 8, cornerHeight: 8, transform: nil)
-        ctx.addPath(path)
-        ctx.setFillColor(NSColor(calibratedWhite: 0.08, alpha: 0.86).cgColor)
-        ctx.fillPath()
-        ctx.addPath(path)
-        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.18).cgColor)
-        ctx.setLineWidth(1)
-        ctx.strokePath()
+    /// Core Animation copies layers through this.
+    override init(layer: Any) {
+        font = (layer as? CapsuleLabelLayer)?.font ?? .systemFont(ofSize: 11)
+        super.init(layer: layer)
+    }
 
-        (label as NSString).draw(
-            at: NSPoint(x: rect.origin.x + 14, y: rect.origin.y + 7),
-            withAttributes: attrs
-        )
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func setScale(_ scale: CGFloat) {
+        label.contentsScale = scale
+    }
+
+    func setText(_ text: String, padding: NSSize, scale: CGFloat) {
+        setScale(scale)
+        guard text != self.text else { return }
+        self.text = text
+        let string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.white])
+        let size = string.size()
+        label.string = string
+        label.frame = NSRect(x: padding.width, y: padding.height, width: ceil(size.width), height: ceil(size.height))
+        frame.size = NSSize(width: size.width + padding.width * 2, height: size.height + padding.height * 2)
     }
 }

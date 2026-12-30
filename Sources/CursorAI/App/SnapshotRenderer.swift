@@ -60,6 +60,7 @@ enum SnapshotRenderer {
             checkMarkdown()
             checkRetry()
             checkAttachments()
+            checkPNG()
             checkScrollFollower()
             checkLiveScroll()
             checkEditor()
@@ -442,6 +443,41 @@ enum SnapshotRenderer {
         reset()
     }
 
+    private static func checkPNG() {
+        let image = largeImage()
+        guard let small = image.pngData(maxDimension: 1600), let full = image.pngData(maxDimension: 4000),
+              let smallRep = NSBitmapImageRep(data: small.data), let fullRep = NSBitmapImageRep(data: full.data) else {
+            return expect(false, "png: encodes")
+        }
+        expect(small.size == CGSize(width: 1600, height: 1067) && smallRep.pixelsWide == 1600 && smallRep.pixelsHigh == 1067,
+               "png: scaled down to 1600")
+        expect(full.size == CGSize(width: 3000, height: 2000) && fullRep.pixelsWide == 3000, "png: never scaled up")
+
+        // Flat colors must survive scaling, in the color space of a wide-gamut screen too
+        for name in [CGColorSpace.sRGB, CGColorSpace.displayP3] {
+            let space = CGColorSpace(name: name)!
+            let ctx = CGContext(
+                data: nil, width: 2000, height: 2000, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )!
+            ctx.setFillColor(CGColor(colorSpace: space, components: [0.8, 0.4, 0.2, 1])!)
+            ctx.fill(CGRect(x: 0, y: 0, width: 2000, height: 2000))
+            // Read the decoded pixel back in the same space; NSBitmapImageRep.colorAt drops the profile
+            guard let png = ctx.makeImage()?.pngData(maxDimension: 1600),
+                  let decoded = NSBitmapImageRep(data: png.data)?.cgImage else {
+                expect(false, "png: decodes (\(name))")
+                continue
+            }
+            var pixel = [UInt8](repeating: 0, count: 4)
+            let reader = CGContext(
+                data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )!
+            reader.draw(decoded, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            expect(zip(pixel, [204, 102, 51]).allSatisfy { abs(Int($0) - $1) <= 2 }, "png: colors unchanged (\(name)) \(pixel)")
+        }
+    }
+
     private static func renderSettings(_ suffix: String, _ appearance: NSAppearance) {
         AppSettings.shared.ignoredBundleIDsText = "com.apple.Safari, org.example.missing"
         for tab in SettingsTab.allCases {
@@ -458,13 +494,35 @@ enum SnapshotRenderer {
 
     private static func renderSelection() {
         guard let screen = NSScreen.main else { return expect(false, "selection overlay needs a screen") }
-        let overlay = SelectionOverlayWindow(screen: screen)
-        overlay.isReleasedWhenClosed = false
-        overlay.appearance = NSAppearance(named: .aqua)
-        overlay.updateSelection(globalRect: NSRect(
-            x: screen.frame.midX - 210, y: screen.frame.midY - 90, width: 420, height: 180
-        ))
-        save(overlay, "selection")
+        func overlay() -> SelectionOverlayWindow {
+            let overlay = SelectionOverlayWindow(screen: screen)
+            overlay.isReleasedWhenClosed = false
+            overlay.appearance = NSAppearance(named: .aqua)
+            overlay.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+            return overlay
+        }
+        // The coordinator reuses the window while the frames match; a mismatch would rebuild it on every move
+        let placed = SelectionOverlayWindow(screen: screen)
+        placed.isReleasedWhenClosed = false
+        placed.alphaValue = 0
+        placed.orderFrontRegardless()
+        expect(placed.frame == screen.frame, "selection: overlay covers exactly one screen")
+        placed.orderOut(nil)
+
+        let size = screen.frame.size
+        let cases = [
+            ("selection", NSRect(x: size.width / 2 - 210, y: size.height / 2 - 90, width: 420, height: 180), false),
+            ("selection-corner", NSRect(x: size.width - 60, y: size.height - 80, width: 60, height: 80), true)
+        ]
+        for (name, rect, frozen) in cases {
+            let window = overlay()
+            window.updateSelection(globalRect: rect.offsetBy(dx: window.frame.minX, dy: window.frame.minY), frozen: frozen)
+            save(window, name)
+        }
+        let hint = overlay()
+        hint.enableInteractiveLeftDrag()
+        save(hint, "selection-hint")
+        hint.resetInteractiveCursorIfNeeded()
     }
 
     /// A detailed picture, so PNG encoding has real work to do.
@@ -501,7 +559,6 @@ enum SnapshotRenderer {
                     x: overlay.frame.minX + 100, y: overlay.frame.minY + 100,
                     width: CGFloat(step) * 8, height: CGFloat(step) * 5
                 ))
-                overlay.orderFrontRegardless()
                 overlay.displayIfNeeded()
                 CATransaction.flush()
             })
@@ -512,9 +569,9 @@ enum SnapshotRenderer {
 
         let image = largeImage()
         let encode = milliseconds {
-            _ = NSImage(cgImage: image, size: NSSize(width: 1500, height: 1000)).pngDataResized(maxDimension: 1600)
+            _ = image.pngData(maxDimension: 1600)
         }
-        print(String(format: "PNG encoding: %.0f ms", encode))
+        print(String(format: "PNG encoding (off the main thread in the app): %.0f ms", encode))
     }
 
     private static func checkSettings() {
