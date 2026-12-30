@@ -48,7 +48,9 @@ final class OverlayCoordinator {
             if self.selectionWindow?.isVisible == true || self.pillPanel?.isVisible == true {
                 self.dismissPill()
                 self.dismissSelectionOverlay()
-            } else if self.chatPanel?.isVisible == true {
+            } else if let chat = self.chatPanel, chat.isVisible, !chat.isKeyWindow,
+                      !ChatSessionStore.shared.isPinned {
+                // A focused chat handles Esc itself, so an input method can cancel its composition first
                 self.hideChat()
             }
         }
@@ -88,7 +90,7 @@ final class OverlayCoordinator {
         frozenRegionRect = nil
 
         let view = FloatingPillView(
-            mode: .textSelection(previewCount: text.count),
+            mode: .textSelection,
             onTextAction: { [weak self] preset in
                 guard let self, let capturedText = self.currentSelectedText else { return }
                 let anchor = self.currentPillAnchor
@@ -96,9 +98,6 @@ final class OverlayCoordinator {
                 ChatSessionStore.shared.resetForText(capturedText, autoPrompt: preset.autoPrompt)
                 self.showChat(near: anchor)
             },
-            onScreenshotAskAI: {},
-            onScreenshotCopy: {},
-            onScreenshotSave: {},
             onDismiss: { [weak self] in
                 self?.dismissPill()
             }
@@ -142,8 +141,7 @@ final class OverlayCoordinator {
         currentPillAnchor = anchor
 
         let view = FloatingPillView(
-            mode: .screenshotRegion(size: rect.size),
-            onTextAction: { _ in },
+            mode: .screenshotRegion,
             onScreenshotAskAI: { [weak self] in
                 self?.captureFrozenRegionAndAskAI()
             },
@@ -194,11 +192,7 @@ final class OverlayCoordinator {
             // Let WindowServer finish clearing overlay before capturing
             try? await Task.sleep(nanoseconds: 60_000_000)
             guard let shot = await ScreenCaptureService.shared.capture(appKitRect: rect) else {
-                showToast(
-                    title: "Không chụp được màn hình",
-                    subtitle: "Hãy cấp quyền Screen Recording trong Cài đặt → Quyền riêng tư",
-                    icon: "exclamationmark.triangle.fill"
-                )
+                showCaptureFailedToast()
                 return
             }
             ChatSessionStore.shared.resetForImage(shot.pngData, size: shot.pixelSize)
@@ -214,17 +208,13 @@ final class OverlayCoordinator {
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 60_000_000)
             guard let shot = await ScreenCaptureService.shared.capture(appKitRect: rect) else {
-                showToast(title: "Không chụp được ảnh", subtitle: "Kiểm tra quyền Screen Recording", icon: "exclamationmark.triangle.fill")
+                showCaptureFailedToast()
                 return
             }
             let pb = NSPasteboard.general
             pb.clearContents()
             pb.writeObjects([shot.image])
-            showToast(
-                title: "Đã copy ảnh chụp",
-                subtitle: "\(Int(shot.pixelSize.width)) × \(Int(shot.pixelSize.height)) px vào Clipboard",
-                icon: "checkmark.circle.fill"
-            )
+            showToast("Đã copy ảnh vào clipboard")
         }
     }
 
@@ -236,7 +226,7 @@ final class OverlayCoordinator {
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 60_000_000)
             guard let shot = await ScreenCaptureService.shared.capture(appKitRect: rect) else {
-                showToast(title: "Không chụp được ảnh", subtitle: "Kiểm tra quyền Screen Recording", icon: "exclamationmark.triangle.fill")
+                showCaptureFailedToast()
                 return
             }
             let formatter = DateFormatter()
@@ -246,9 +236,9 @@ final class OverlayCoordinator {
             let fileURL = desktop.appendingPathComponent(fileName)
             do {
                 try shot.pngData.write(to: fileURL)
-                showToast(title: "Đã lưu ảnh chụp", subtitle: "~/Desktop/\(fileName)", icon: "square.and.arrow.down.fill")
+                showToast("Đã lưu ảnh ra Desktop")
             } catch {
-                showToast(title: "Lưu ảnh thất bại", subtitle: error.localizedDescription, icon: "exclamationmark.triangle.fill")
+                showToast("Không lưu được ảnh. \(error.localizedDescription)", kind: .warning)
             }
         }
     }
@@ -259,18 +249,18 @@ final class OverlayCoordinator {
         pillPanel?.orderOut(nil)
 
         let panel = FloatingPillPanel(rootView: view)
-        let fitting = panel.contentView?.fittingSize ?? NSSize(width: 340, height: 56)
-        let size = NSSize(width: max(fitting.width, 220), height: max(fitting.height, 48))
+        let size = panel.contentView?.fittingSize ?? NSSize(width: 300, height: 34)
 
         let screen = CoordinateBridge.screenContaining(appKitPoint: anchor)
         let visible = screen.visibleFrame
 
-        var x = preferredOriginBelow ? (anchor.x - size.width + 10) : (anchor.x - size.width / 2)
-        var y = preferredOriginBelow ? (anchor.y - size.height - 2) : (anchor.y + 10)
+        // The panel is exactly as big as the visible bar, so these gaps are what the user sees
+        var x = preferredOriginBelow ? (anchor.x - size.width) : (anchor.x - size.width / 2)
+        var y = preferredOriginBelow ? (anchor.y - size.height - 8) : (anchor.y + 14)
 
         // Flip vertically if outside screen bounds
         if y + size.height > visible.maxY - 6 {
-            y = anchor.y - size.height - 12
+            y = anchor.y - size.height - 20
         }
         if y < visible.minY + 6 {
             y = anchor.y + 12
@@ -279,8 +269,7 @@ final class OverlayCoordinator {
         x = min(max(x, visible.minX + 6), visible.maxX - size.width - 6)
         y = min(max(y, visible.minY + 6), visible.maxY - size.height - 6)
 
-        panel.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: size), display: true)
-        panel.orderFrontRegardless()
+        panel.present(in: NSRect(origin: NSPoint(x: x, y: y), size: size))
         pillPanel = panel
     }
 
@@ -356,57 +345,43 @@ final class OverlayCoordinator {
 
     // MARK: - Toast HUD
 
-    func showToast(title: String, subtitle: String, icon: String) {
+    func showToast(_ message: String, kind: ToastKind = .success) {
         toastDismissTask?.cancel()
         toastPanel?.orderOut(nil)
 
-        let toastView = HStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Color(red: 0.45, green: 0.72, blue: 1.0))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(.white)
-                Text(subtitle)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.68))
-                    .lineLimit(1)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(
-            ZStack {
-                VisualEffectBlur(material: .hudWindow, blendingMode: .behindWindow)
-                Color(red: 0.08, green: 0.09, blue: 0.13).opacity(0.84)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.35), radius: 12, x: 0, y: 5)
-        .padding(10)
-
-        let panel = FloatingPillPanel(rootView: toastView)
-        let size = panel.contentView?.fittingSize ?? NSSize(width: 280, height: 64)
-        let screen = CoordinateBridge.screenContaining(appKitPoint: NSEvent.mouseLocation)
-        let visible = screen.visibleFrame
+        let panel = FloatingPillPanel(rootView: ToastView(message: message, kind: kind))
+        let size = panel.contentView?.fittingSize ?? NSSize(width: 280, height: 34)
+        let visible = CoordinateBridge.screenContaining(appKitPoint: NSEvent.mouseLocation).visibleFrame
         let origin = NSPoint(
             x: visible.midX - size.width / 2,
-            y: visible.maxY - size.height - 20
+            y: visible.maxY - size.height - 24
         )
-        panel.setFrame(NSRect(origin: origin, size: size), display: true)
-        panel.orderFrontRegardless()
+        panel.ignoresMouseEvents = true
+        panel.present(in: NSRect(origin: origin, size: size))
         toastPanel = panel
 
+        NSAccessibility.post(
+            element: NSApp as Any,
+            notification: .announcementRequested,
+            userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue]
+        )
+
+        let duration: Duration = kind == .warning ? .seconds(4) : .seconds(2.2)
         toastDismissTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            try? await Task.sleep(for: duration)
             guard !Task.isCancelled else { return }
             self?.toastPanel?.orderOut(nil)
             self?.toastPanel = nil
         }
+    }
+
+    private func showCaptureFailedToast() {
+        PermissionService.shared.refresh()
+        showToast(
+            PermissionService.shared.screenRecordingGranted
+                ? "Không chụp được ảnh. Hãy thử lại."
+                : "Chưa có quyền Ghi màn hình",
+            kind: .warning
+        )
     }
 }

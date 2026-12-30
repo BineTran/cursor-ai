@@ -25,11 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if PermissionService.shared.accessibilityGranted {
             let started = GlobalEventMonitor.shared.start()
             if started {
-                OverlayCoordinator.shared.showToast(
-                    title: "CursorAI đang hoạt động",
-                    subtitle: "Bôi đen text hoặc nhấn chuột phải kéo để hỏi AI",
-                    icon: "sparkles"
-                )
+                OverlayCoordinator.shared.showToast("CursorAI đang chạy. Bôi đen text để hỏi AI.")
             }
         } else {
             openSettingsWindow()
@@ -38,11 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         PermissionService.shared.startPolling {
             let ok = GlobalEventMonitor.shared.start()
             if ok {
-                OverlayCoordinator.shared.showToast(
-                    title: "Đã kích hoạt CursorAI",
-                    subtitle: "Bôi đen text hoặc chuột phải kéo bất kỳ đâu",
-                    icon: "checkmark.circle.fill"
-                )
+                OverlayCoordinator.shared.showToast("Đã có quyền Trợ năng. Bôi đen text để hỏi AI.")
             }
         }
 
@@ -93,7 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let activeModel = discovery.activeModel()
         let profileSuffix: String
         if activeModel.provider == .claudeCCX, let p = discovery.activeCCXProfile() {
-            profileSuffix = " (\(p.name) · \(p.shortQuotaBadge))"
+            profileSuffix = " (\(p.name) · \(p.statusText))"
         } else {
             profileSuffix = ""
         }
@@ -130,7 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let sub = NSMenu()
             for profile in discovery.ccxProfiles {
                 let mark = profile.isHealthy ? "●" : "○"
-                let title = "\(mark) \(profile.name) · \((profile.plan ?? "").uppercased()) · \(profile.shortQuotaBadge)"
+                let title = "\(mark) \(profile.name) · \((profile.plan ?? "").uppercased()) · \(profile.statusText)"
                 let item = NSMenuItem(title: title, action: #selector(selectCCXProfile(_:)), keyEquivalent: "")
                 item.target = self
                 item.representedObject = profile.name
@@ -229,11 +221,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func refreshAIStatus() {
         Task {
             await AIDiscoveryService.shared.refreshAll(forceCCXRefresh: true)
-            OverlayCoordinator.shared.showToast(
-                title: "Đã cập nhật trạng thái AI",
-                subtitle: "\(AIDiscoveryService.shared.ccxProfiles.count) tài khoản ccx · \(AIDiscoveryService.shared.availableModels.count) model",
-                icon: "arrow.clockwise.circle.fill"
-            )
+            OverlayCoordinator.shared.showToast("Đã làm mới quota")
         }
     }
 

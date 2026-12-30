@@ -7,15 +7,33 @@ struct VisualEffectBlur: NSViewRepresentable {
     let material: NSVisualEffectView.Material
     let blendingMode: NSVisualEffectView.BlendingMode
     let state: NSVisualEffectView.State
+    let cornerRadius: CGFloat
 
     init(
-        material: NSVisualEffectView.Material = .hudWindow,
+        material: NSVisualEffectView.Material = .popover,
         blendingMode: NSVisualEffectView.BlendingMode = .behindWindow,
-        state: NSVisualEffectView.State = .active
+        state: NSVisualEffectView.State = .active,
+        cornerRadius: CGFloat = 0
     ) {
         self.material = material
         self.blendingMode = blendingMode
         self.state = state
+        self.cornerRadius = cornerRadius
+    }
+
+    /// Behind-window blur ignores layer clipping; only `maskImage` rounds it and the window shadow.
+    private var maskImage: NSImage? {
+        guard cornerRadius > 0 else { return nil }
+        let radius = cornerRadius
+        let side = radius * 2 + 1
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+        image.resizingMode = .stretch
+        return image
     }
 
     func makeNSView(context: Context) -> NSVisualEffectView {
@@ -23,6 +41,7 @@ struct VisualEffectBlur: NSViewRepresentable {
         view.material = material
         view.blendingMode = blendingMode
         view.state = state
+        view.maskImage = maskImage
         view.wantsLayer = true
         return view
     }
@@ -49,7 +68,7 @@ final class FloatingPillPanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         backgroundColor = .clear
         isOpaque = false
-        hasShadow = false
+        hasShadow = true
         hidesOnDeactivate = false
         ignoresMouseEvents = false
         becomesKeyOnlyIfNeeded = true
@@ -62,6 +81,24 @@ final class FloatingPillPanel: NSPanel {
 
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
+
+    /// Shows the panel in `frame` with a short fade.
+    func present(in frame: NSRect) {
+        setFrame(frame, display: true)
+        guard !Theme.reduceMotion else {
+            orderFrontRegardless()
+            invalidateShadow()
+            return
+        }
+        alphaValue = 0
+        orderFrontRegardless()
+        invalidateShadow()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.12
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animator().alphaValue = 1
+        }
+    }
 }
 
 // MARK: - Floating Mini Chat Panel (Activatable for Typing, Draggable, Resizable)
@@ -242,62 +279,30 @@ private final class SelectionCanvasView: NSView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         ctx.clear(bounds)
 
-        // Dimmed scrim with clear cutout over selectionRect
-        ctx.saveGState()
+        // Neutral scrim with a clear cutout over selectionRect
+        let hasSelection = selectionRect.width > 2 && selectionRect.height > 2
         let scrimPath = CGMutablePath()
         scrimPath.addRect(bounds)
-        if selectionRect.width > 1 && selectionRect.height > 1 {
-            scrimPath.addRoundedRect(in: selectionRect, cornerWidth: 6, cornerHeight: 6)
+        if hasSelection {
+            scrimPath.addRect(selectionRect)
         }
         ctx.addPath(scrimPath)
-        ctx.setFillColor(NSColor(calibratedRed: 0.03, green: 0.04, blue: 0.08, alpha: isFrozen ? 0.36 : 0.28).cgColor)
+        ctx.setFillColor(NSColor.black.withAlphaComponent(isFrozen ? 0.38 : 0.30).cgColor)
         ctx.fillPath(using: .evenOdd)
-        ctx.restoreGState()
 
-        guard selectionRect.width > 2 && selectionRect.height > 2 else {
+        guard hasSelection else {
             if interactiveMode {
                 drawHintBanner(in: ctx)
             }
             return
         }
 
-        // Crisp glowing selection border
-        ctx.saveGState()
-        let borderPath = CGPath(roundedRect: selectionRect, cornerWidth: 6, cornerHeight: 6, transform: nil)
-        ctx.setShadow(offset: .zero, blur: 10, color: NSColor(calibratedRed: 0.38, green: 0.48, blue: 1.0, alpha: 0.65).cgColor)
-        ctx.addPath(borderPath)
-        ctx.setStrokeColor(NSColor(calibratedRed: 0.56, green: 0.68, blue: 1.0, alpha: 0.96).cgColor)
-        ctx.setLineWidth(1.8)
-        ctx.strokePath()
-        ctx.restoreGState()
-
-        // Subtle inner white hairline
-        ctx.saveGState()
-        let innerRect = selectionRect.insetBy(dx: 1, dy: 1)
-        if innerRect.width > 2 && innerRect.height > 2 {
-            let innerPath = CGPath(roundedRect: innerRect, cornerWidth: 5, cornerHeight: 5, transform: nil)
-            ctx.addPath(innerPath)
-            ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.35).cgColor)
-            ctx.setLineWidth(0.75)
-            ctx.strokePath()
-        }
-        ctx.restoreGState()
-
-        // Corner accent dots
-        let dotSize: CGFloat = 6
-        let corners = [
-            NSPoint(x: selectionRect.minX, y: selectionRect.minY),
-            NSPoint(x: selectionRect.maxX, y: selectionRect.minY),
-            NSPoint(x: selectionRect.minX, y: selectionRect.maxY),
-            NSPoint(x: selectionRect.maxX, y: selectionRect.maxY)
-        ]
-        ctx.saveGState()
-        ctx.setFillColor(NSColor.white.cgColor)
-        for pt in corners {
-            let dotRect = CGRect(x: pt.x - dotSize / 2, y: pt.y - dotSize / 2, width: dotSize, height: dotSize)
-            ctx.fillEllipse(in: dotRect)
-        }
-        ctx.restoreGState()
+        // White 1pt border plus a dark line outside it, visible on any background
+        ctx.setLineWidth(1)
+        ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.45).cgColor)
+        ctx.stroke(selectionRect.insetBy(dx: -1.5, dy: -1.5))
+        ctx.setStrokeColor(NSColor.white.cgColor)
+        ctx.stroke(selectionRect.insetBy(dx: -0.5, dy: -0.5))
 
         // Live dimensions badge
         let label = "\(Int(selectionRect.width.rounded())) × \(Int(selectionRect.height.rounded()))"
@@ -337,7 +342,7 @@ private final class SelectionCanvasView: NSView {
     }
 
     private func drawHintBanner(in ctx: CGContext) {
-        let label = "Kéo để chọn vùng chụp màn hình · Nhấn Esc để hủy"
+        let label = "Kéo để chọn vùng cần chụp. Nhấn Esc để hủy."
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 13, weight: .medium),
             .foregroundColor: NSColor.white
@@ -351,7 +356,7 @@ private final class SelectionCanvasView: NSView {
             width: pillW,
             height: pillH
         )
-        let path = CGPath(roundedRect: rect, cornerWidth: pillH / 2, cornerHeight: pillH / 2, transform: nil)
+        let path = CGPath(roundedRect: rect, cornerWidth: 8, cornerHeight: 8, transform: nil)
         ctx.addPath(path)
         ctx.setFillColor(NSColor(calibratedWhite: 0.08, alpha: 0.86).cgColor)
         ctx.fillPath()

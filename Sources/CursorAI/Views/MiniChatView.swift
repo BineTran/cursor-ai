@@ -137,7 +137,7 @@ struct MiniChatView: View {
                         } label: {
                             let statusMark = profile.isHealthy ? "●" : "○"
                             let planTag = (profile.plan ?? "").uppercased()
-                            let label = "\(statusMark) \(profile.name) · \(planTag) · \(profile.shortQuotaBadge)"
+                            let label = "\(statusMark) \(profile.name) · \(planTag) · \(profile.statusText)"
                             if settings.selectedCCXProfile == profile.name {
                                 Label(label, systemImage: "checkmark")
                             } else {
@@ -209,7 +209,7 @@ struct MiniChatView: View {
                     .lineLimit(1)
 
                 if activeModel.provider == .claudeCCX, let p = activeProfile {
-                    Text("\(p.name) · \(p.shortQuotaBadge)")
+                    Text("\(p.name) · \(p.statusText)")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(.white.opacity(0.62))
                         .padding(.horizontal, 6)

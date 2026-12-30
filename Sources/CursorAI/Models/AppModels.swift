@@ -25,14 +25,6 @@ enum AIProviderKind: String, CaseIterable, Codable, Identifiable {
         case .gemini: return "Gemini"
         }
     }
-
-    var iconName: String {
-        switch self {
-        case .claudeCCX: return "sparkles"
-        case .codex: return "cpu"
-        case .gemini: return "wand.and.stars"
-        }
-    }
 }
 
 struct AIModelOption: Identifiable, Hashable, Codable {
@@ -68,11 +60,13 @@ struct CCXProfile: Identifiable, Codable, Hashable {
         state.lowercased() == "ok"
     }
 
-    var shortQuotaBadge: String {
+    /// Short status used by the chat header, the model menu and the menu bar.
+    var statusText: String {
+        guard isHealthy else { return "Cần làm mới" }
         if let pct = fiveHour?.pct {
-            return "\(pct)% 5h"
+            return "5h \(pct)%"
         }
-        return isHealthy ? "Ready" : state.capitalized
+        return "Sẵn sàng"
     }
 }
 
@@ -170,21 +164,11 @@ enum QuickActionPreset: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .ask: return "Ask AI"
+        case .ask: return "Hỏi AI"
         case .translate: return "Dịch"
         case .explain: return "Giải thích"
         case .summarize: return "Tóm tắt"
         case .polish: return "Cải thiện"
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .ask: return "sparkles"
-        case .translate: return "character.book.closed"
-        case .explain: return "lightbulb"
-        case .summarize: return "text.alignleft"
-        case .polish: return "wand.and.rays"
         }
     }
 
@@ -210,11 +194,11 @@ enum RightDragModifier: String, CaseIterable, Codable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .none: return "Không cần phím (Chuột phải kéo thông minh)"
-        case .option: return "⌥ Option + Chuột phải kéo"
-        case .command: return "⌘ Command + Chuột phải kéo"
-        case .shift: return "⇧ Shift + Chuột phải kéo"
-        case .control: return "⌃ Control + Chuột phải kéo"
+        case .none: return "Không cần"
+        case .option: return "⌥ Option"
+        case .command: return "⌘ Command"
+        case .shift: return "⇧ Shift"
+        case .control: return "⌃ Control"
         }
     }
 
