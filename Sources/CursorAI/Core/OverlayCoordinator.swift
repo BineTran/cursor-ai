@@ -191,11 +191,12 @@ final class OverlayCoordinator {
         Task { @MainActor in
             // Let WindowServer finish clearing overlay before capturing
             try? await Task.sleep(nanoseconds: 60_000_000)
-            guard let shot = await ScreenCaptureService.shared.capture(appKitRect: rect) else {
+            guard let shot = await ScreenCaptureService.shared.capture(appKitRect: rect),
+                  let image = ChatImage(png: shot.pngData, size: shot.pixelSize) else {
                 showCaptureFailedToast()
                 return
             }
-            ChatSessionStore.shared.resetForImage(shot.pngData, size: shot.pixelSize)
+            ChatSessionStore.shared.resetForImage(image)
             showChat(near: anchor)
         }
     }

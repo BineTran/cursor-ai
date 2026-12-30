@@ -9,9 +9,9 @@ final class ChatSessionStore: ObservableObject {
     static var pasteboard = NSPasteboard.general
 
     @Published var messages: [ChatMessage] = []
+    /// Waiting in the composer; sending moves both into the message.
     @Published var attachedText: String?
-    @Published var attachedImageData: Data?
-    @Published var attachedImageSize: CGSize?
+    @Published var attachedImage: ChatImage?
     @Published var draftInput: String = ""
     @Published var isStreaming: Bool = false
     @Published var isPinned: Bool = AppSettings.shared.keepChatPinnedByDefault
@@ -24,8 +24,7 @@ final class ChatSessionStore: ObservableObject {
         stopStreaming()
         messages = []
         attachedText = text
-        attachedImageData = nil
-        attachedImageSize = nil
+        attachedImage = nil
         draftInput = ""
 
         if let autoPrompt, !autoPrompt.isEmpty {
@@ -33,12 +32,11 @@ final class ChatSessionStore: ObservableObject {
         }
     }
 
-    func resetForImage(_ imageData: Data, size: CGSize, autoPrompt: String? = nil) {
+    func resetForImage(_ image: ChatImage, autoPrompt: String? = nil) {
         stopStreaming()
         messages = []
         attachedText = nil
-        attachedImageData = imageData
-        attachedImageSize = size
+        attachedImage = image
         draftInput = ""
 
         if let autoPrompt, !autoPrompt.isEmpty {
@@ -50,20 +48,17 @@ final class ChatSessionStore: ObservableObject {
         stopStreaming()
         messages = []
         attachedText = nil
-        attachedImageData = nil
-        attachedImageSize = nil
+        attachedImage = nil
         draftInput = ""
     }
 
     func attachImageFromPasteboard() -> Bool {
         let pb = Self.pasteboard
-        if let image = NSImage(pasteboard: pb),
-           let png = image.pngDataResized(maxDimension: 1600) {
-            attachedImageData = png.data
-            attachedImageSize = png.size
-            return true
-        }
-        return false
+        guard let pasted = NSImage(pasteboard: pb),
+              let png = pasted.pngDataResized(maxDimension: 1600),
+              let image = ChatImage(png: png.data, size: png.size) else { return false }
+        attachedImage = image
+        return true
     }
 
     func clearAttachedText() {
@@ -71,8 +66,7 @@ final class ChatSessionStore: ObservableObject {
     }
 
     func clearAttachedImage() {
-        attachedImageData = nil
-        attachedImageSize = nil
+        attachedImage = nil
     }
 
     func stopStreaming() {
@@ -96,17 +90,17 @@ final class ChatSessionStore: ObservableObject {
 
     /// Sends the last question again, replacing its answer instead of appending a duplicate pair.
     func retryLast() {
-        guard let prompt = removeLastExchange() else { return }
-        send(prompt: prompt)
+        guard let question = removeLastExchange() else { return }
+        run(beginTurn(prompt: question.content, image: question.attachedImage, text: question.attachedText))
     }
 
     /// Drops the last question and everything after it; returns the question.
-    func removeLastExchange() -> String? {
+    func removeLastExchange() -> ChatMessage? {
         guard let index = messages.lastIndex(where: { $0.role == .user }) else { return nil }
         stopStreaming()
-        let prompt = messages[index].content
+        let question = messages[index]
         messages.removeSubrange(index...)
-        return prompt
+        return question
     }
 
     /// Reads the clipboard only when the user asks for it. Returns false when it holds no text.
@@ -123,7 +117,23 @@ final class ChatSessionStore: ObservableObject {
     func send(prompt: String) {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        let (image, text) = takeAttachments()
+        run(beginTurn(prompt: trimmed, image: image, text: text))
+    }
 
+    /// Empties the composer's attachments and returns what was there.
+    func takeAttachments() -> (image: ChatImage?, text: String?) {
+        defer {
+            attachedImage = nil
+            attachedText = nil
+        }
+        return (attachedImage, attachedText)
+    }
+
+    /// Adds the question and an empty answer to the chat, and returns what the AI should receive.
+    /// The AI keeps no memory between turns and the history is text only, so a question without
+    /// its own image or text goes out with the latest one in the chat.
+    func beginTurn(prompt: String, image: ChatImage?, text: String?) -> AIRunRequest {
         stopStreaming()
 
         let discovery = AIDiscoveryService.shared
@@ -139,18 +149,13 @@ final class ChatSessionStore: ObservableObject {
 
         let priorHistory = messages
 
-        // Attach image thumbnail to first user message if present
-        let imageForThisTurn: Data? = attachedImageData
-        let showImageInBubble: Data? = priorHistory.isEmpty ? attachedImageData : nil
-
         let userMsg = ChatMessage(
             role: .user,
-            content: trimmed,
-            attachedImageData: showImageInBubble
+            content: prompt,
+            attachedImage: image,
+            attachedText: text
         )
-        let assistantID = UUID()
         let assistantMsg = ChatMessage(
-            id: assistantID,
             role: .assistant,
             content: "",
             modelLabel: modelBadge,
@@ -162,16 +167,20 @@ final class ChatSessionStore: ObservableObject {
         messages.append(assistantMsg)
         isStreaming = true
 
-        let request = AIRunRequest(
+        return AIRunRequest(
             model: model,
             ccxProfile: ccxProfile,
             systemPrompt: AppSettings.shared.systemPrompt,
-            contextText: attachedText,
+            contextText: text ?? priorHistory.last { $0.attachedText != nil }?.attachedText,
             history: priorHistory,
-            userPrompt: trimmed,
-            imageData: imageForThisTurn
+            userPrompt: prompt,
+            imageData: (image ?? priorHistory.last { $0.attachedImage != nil }?.attachedImage)?.png
         )
+    }
 
+    /// Streams the answer into the last message.
+    private func run(_ request: AIRunRequest) {
+        guard let assistantID = messages.last?.id else { return }
         activeRun = AIRunnerService.shared.stream(
             request: request,
             onDelta: { [weak self] delta in

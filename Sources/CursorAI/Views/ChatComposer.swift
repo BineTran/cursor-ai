@@ -14,7 +14,7 @@ struct ChatComposer: View {
             if let text = session.attachedText {
                 textStrip(text)
             }
-            if let data = session.attachedImageData, let image = NSImage(data: data) {
+            if let image = session.attachedImage {
                 imageStrip(image)
             }
             ChatPromptEditor(
@@ -39,9 +39,9 @@ struct ChatComposer: View {
     }
 
     private var placeholder: String {
-        if !session.messages.isEmpty { return "Hỏi tiếp…" }
-        if session.attachedImageData != nil { return "Hỏi về ảnh này…" }
+        if session.attachedImage != nil { return "Hỏi về ảnh này…" }
         if session.attachedText != nil { return "Hỏi về đoạn này…" }
+        if !session.messages.isEmpty { return "Hỏi tiếp…" }
         return "Nhập câu hỏi hoặc dán ảnh…"
     }
 
@@ -61,25 +61,16 @@ struct ChatComposer: View {
             }
             .font(Theme.Typo.label)
             if showsFullText {
-                ScrollView {
-                    Text(text)
-                        .font(Theme.Typo.label)
-                        .lineSpacing(2)
-                        .foregroundStyle(Theme.secondaryText)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxHeight: 96)
-                .fixedSize(horizontal: false, vertical: true)
+                AttachedTextBody(text: text)
             }
         }
         .padding(.leading, Theme.Space.s)
     }
 
-    private func imageStrip(_ image: NSImage) -> some View {
+    private func imageStrip(_ image: ChatImage) -> some View {
         HStack(spacing: Theme.Space.s) {
             Button { showsImage.toggle() } label: {
-                Image(nsImage: image)
+                Image(nsImage: image.preview)
                     .resizable()
                     .scaledToFill()
                     .frame(width: 72, height: 48)
@@ -94,13 +85,13 @@ struct ChatComposer: View {
             .help("Xem ảnh lớn")
             .accessibilityLabel("Xem ảnh lớn")
             .popover(isPresented: $showsImage) {
-                Image(nsImage: image)
+                Image(nsImage: image.preview)
                     .resizable()
                     .scaledToFit()
                     .frame(maxWidth: 480, maxHeight: 360)
                     .padding(Theme.Space.s)
             }
-            stripTitle("Ảnh vùng đã chụp", detail: imageDimensions)
+            stripTitle("Ảnh vùng đã chụp", detail: "\(Int(image.size.width)) × \(Int(image.size.height))")
             Spacer(minLength: 0)
             IconButton(symbol: "xmark", label: "Bỏ ảnh", side: 22, action: session.clearAttachedImage)
         }
@@ -114,11 +105,6 @@ struct ChatComposer: View {
             .foregroundStyle(Theme.secondaryText)
             .monospacedDigit()
             .lineLimit(1)
-    }
-
-    private var imageDimensions: String {
-        guard let size = session.attachedImageSize else { return "" }
-        return "\(Int(size.width)) × \(Int(size.height))"
     }
 
     // MARK: - Send
@@ -141,6 +127,24 @@ struct ChatComposer: View {
             .help("Gửi (Enter)")
             .accessibilityLabel("Gửi")
         }
+    }
+}
+
+/// The full selected text, in the composer and under a sent question.
+struct AttachedTextBody: View {
+    let text: String
+
+    var body: some View {
+        ScrollView {
+            Text(text)
+                .font(Theme.Typo.label)
+                .lineSpacing(2)
+                .foregroundStyle(Theme.secondaryText)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxHeight: 96)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

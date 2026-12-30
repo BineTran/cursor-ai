@@ -114,6 +114,24 @@ struct ChatAttachment: Identifiable, Equatable {
     }
 }
 
+/// A picture in the chat. The preview is made once, so redrawing the chat never decodes the PNG again.
+struct ChatImage: Identifiable, Equatable {
+    let id = UUID()
+    let png: Data
+    /// In pixels.
+    let size: CGSize
+    let preview: NSImage
+
+    init?(png: Data, size: CGSize) {
+        guard let preview = NSImage(data: png) else { return nil }
+        self.png = png
+        self.size = size
+        self.preview = preview
+    }
+
+    static func == (lhs: ChatImage, rhs: ChatImage) -> Bool { lhs.id == rhs.id }
+}
+
 struct ChatMessage: Identifiable, Equatable {
     enum Role: String {
         case user
@@ -130,7 +148,9 @@ struct ChatMessage: Identifiable, Equatable {
     let ccxProfile: String?
     var isStreaming: Bool
     var isError: Bool
-    let attachedImageData: Data?
+    /// What the user attached to this question.
+    let attachedImage: ChatImage?
+    let attachedText: String?
 
     init(
         id: UUID = UUID(),
@@ -141,7 +161,8 @@ struct ChatMessage: Identifiable, Equatable {
         ccxProfile: String? = nil,
         isStreaming: Bool = false,
         isError: Bool = false,
-        attachedImageData: Data? = nil
+        attachedImage: ChatImage? = nil,
+        attachedText: String? = nil
     ) {
         self.id = id
         self.role = role
@@ -151,7 +172,8 @@ struct ChatMessage: Identifiable, Equatable {
         self.ccxProfile = ccxProfile
         self.isStreaming = isStreaming
         self.isError = isError
-        self.attachedImageData = attachedImageData
+        self.attachedImage = attachedImage
+        self.attachedText = attachedText
     }
 }
 

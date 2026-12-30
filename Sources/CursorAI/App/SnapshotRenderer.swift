@@ -23,6 +23,7 @@ private final class MemoryDefaults: UserDefaults {
 
 /// `CursorAI --snapshots <dir>`: renders every state with sample data to PNG in Light and Dark,
 /// and runs a few self-checks. Add `light`, `dark` or `checks` to run one part; parts can run in parallel.
+/// `measure` prints how long the main thread is busy while a screenshot is taken; run it alone.
 /// No event tap, no CLI calls, no network.
 @MainActor
 enum SnapshotRenderer {
@@ -42,6 +43,7 @@ enum SnapshotRenderer {
             ChatSessionStore.pasteboard.releaseGlobally()
         }
 
+        if part == "measure" { return measureScreenshot() }
         loadSampleAccounts()
         for (suffix, name) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] where part == nil || part == suffix {
             let appearance = NSAppearance(named: name)!
@@ -57,6 +59,7 @@ enum SnapshotRenderer {
             checkMenu()
             checkMarkdown()
             checkRetry()
+            checkAttachments()
             checkScrollFollower()
             checkLiveScroll()
             checkEditor()
@@ -130,8 +133,7 @@ enum SnapshotRenderer {
         session.resetEmpty()
         session.attachedText = text
         if image {
-            session.attachedImageData = sampleImage()
-            session.attachedImageSize = CGSize(width: 420, height: 180)
+            session.attachedImage = sampleChatImage()
         }
         session.messages = messages
         session.isStreaming = messages.last?.isStreaming ?? false
@@ -139,10 +141,17 @@ enum SnapshotRenderer {
         AppSettings.shared.selectedCCXProfile = "work"
     }
 
+    private static func sampleChatImage() -> ChatImage {
+        ChatImage(png: sampleImage(), size: CGSize(width: 420, height: 180))!
+    }
+
     private static func renderChat(_ suffix: String, _ appearance: NSAppearance) {
         let session = ChatSessionStore.shared
         let settings = AppSettings.shared
-        let question = ChatMessage(role: .user, content: QuickActionPreset.summarize.autoPrompt ?? "")
+        let question = ChatMessage(
+            role: .user, content: QuickActionPreset.summarize.autoPrompt ?? "", attachedText: sampleText
+        )
+        let imageQuestion = ChatMessage(role: .user, content: "Ảnh này là gì?", attachedImage: sampleChatImage())
         func answer(_ text: String, streaming: Bool = false) -> ChatMessage {
             ChatMessage(role: .assistant, content: text, modelLabel: "Claude Sonnet · work", ccxProfile: "work", isStreaming: streaming)
         }
@@ -156,9 +165,11 @@ enum SnapshotRenderer {
         snapshot(chat, "chat-text-\(suffix)", size: standard, appearance)
         reset(image: true)
         snapshot(chat, "chat-image-\(suffix)", size: standard, appearance)
-        reset(text: sampleText, [question, answer("", streaming: true)])
+        reset([imageQuestion, answer("Biểu đồ doanh thu theo tháng.")])
+        snapshot(chat, "chat-image-sent-\(suffix)", size: standard, appearance)
+        reset([question, answer("", streaming: true)])
         snapshot(chat, "chat-waiting-\(suffix)", size: standard, appearance)
-        reset(text: sampleText, [question, answer(sampleAnswer)])
+        reset([question, answer(sampleAnswer)])
         snapshot(chat, "chat-answer-\(suffix)", size: NSSize(width: 430, height: 900), appearance)
 
         reset([question, ChatMessage(
@@ -233,8 +244,8 @@ enum SnapshotRenderer {
             ChatMessage(role: .user, content: "một"), ChatMessage(role: .assistant, content: "1"),
             ChatMessage(role: .user, content: "hai"), ChatMessage(role: .assistant, content: "lỗi", isError: true)
         ])
-        let prompt = session.removeLastExchange()
-        expect(prompt == "hai" && session.messages.map(\.content) == ["một", "1"], "retry: removes only the last exchange")
+        let question = session.removeLastExchange()
+        expect(question?.content == "hai" && session.messages.map(\.content) == ["một", "1"], "retry: removes only the last exchange")
         reset()
         expect(session.removeLastExchange() == nil, "retry: nothing to retry in an empty chat")
         ChatSessionStore.pasteboard.clearContents()
@@ -383,6 +394,54 @@ enum SnapshotRenderer {
 
     // MARK: - Settings, selection, menu
 
+    private static func checkAttachments() {
+        let session = ChatSessionStore.shared
+        func turn(_ prompt: String) -> AIRunRequest {
+            let (image, text) = session.takeAttachments()
+            return session.beginTurn(prompt: prompt, image: image, text: text)
+        }
+        func composerIsEmpty() -> Bool { session.attachedImage == nil && session.attachedText == nil }
+        func questions() -> [ChatMessage] { session.messages.filter { $0.role == .user } }
+
+        let first = sampleChatImage()
+        let secondPNG = NSBitmapImageRep(cgImage: largeImage().cropping(to: CGRect(x: 0, y: 0, width: 20, height: 20))!)
+            .representation(using: .png, properties: [:])!
+        let second = ChatImage(png: secondPNG, size: CGSize(width: 20, height: 20))!
+        reset()
+        session.attachedImage = first
+        session.attachedText = "đoạn một"
+        var request = turn("một")
+        expect(composerIsEmpty() && questions()[0].attachedImage == first && questions()[0].attachedText == "đoạn một",
+               "attachments: sending moves them into the message")
+        expect(request.imageData == first.png && request.contextText == "đoạn một", "attachments: the AI receives them")
+
+        request = turn("hai")
+        expect(request.imageData == first.png && request.contextText == "đoạn một",
+               "attachments: a follow-up still sends the latest ones")
+        expect(questions()[1].attachedImage == nil && questions()[1].attachedText == nil,
+               "attachments: a follow-up does not repeat them in the chat")
+
+        session.attachedImage = second
+        session.attachedText = "đoạn hai"
+        request = turn("ba")
+        expect(request.imageData == second.png && request.contextText == "đoạn hai" && questions()[2].attachedImage == second,
+               "attachments: new ones replace the old ones")
+
+        // Retry, while something else already waits in the composer
+        session.attachedImage = first
+        session.attachedText = "đang soạn"
+        let question = session.removeLastExchange()!
+        request = session.beginTurn(
+            prompt: question.content, image: question.attachedImage, text: question.attachedText
+        )
+        expect(request.userPrompt == "ba" && request.imageData == second.png && request.contextText == "đoạn hai"
+            && questions().count == 3 && questions()[2].attachedImage == second,
+               "attachments: retry sends the ones of that question")
+        expect(session.attachedImage == first && session.attachedText == "đang soạn",
+               "attachments: retry leaves the composer alone")
+        reset()
+    }
+
     private static func renderSettings(_ suffix: String, _ appearance: NSAppearance) {
         AppSettings.shared.ignoredBundleIDsText = "com.apple.Safari, org.example.missing"
         for tab in SettingsTab.allCases {
@@ -406,6 +465,56 @@ enum SnapshotRenderer {
             x: screen.frame.midX - 210, y: screen.frame.midY - 90, width: 420, height: 180
         ))
         save(overlay, "selection")
+    }
+
+    /// A detailed picture, so PNG encoding has real work to do.
+    private static func largeImage() -> CGImage {
+        let width = 3000, height = 2000
+        let ctx = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        for index in 0..<6000 {
+            ctx.setFillColor(CGColor(srgbRed: CGFloat(index % 7) / 7, green: CGFloat(index % 11) / 11, blue: CGFloat(index % 13) / 13, alpha: 1))
+            ctx.fill(CGRect(x: (index * 97) % width, y: (index * 61) % height, width: 60, height: 40))
+        }
+        return ctx.makeImage()!
+    }
+
+    private static func milliseconds(_ work: () -> Void) -> Double {
+        let time = ContinuousClock().measure(work)
+        return Double(time.components.seconds) * 1000 + Double(time.components.attoseconds) / 1e15
+    }
+
+    private static func measureScreenshot() {
+        guard let screen = NSScreen.main else { return expect(false, "measuring needs a screen") }
+        let overlay = SelectionOverlayWindow(screen: screen)
+        overlay.isReleasedWhenClosed = false
+        // Same size as the real overlay, but out of sight
+        overlay.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+        overlay.orderFrontRegardless()
+        settle()
+        var times: [Double] = []
+        for step in 1...200 {
+            times.append(milliseconds {
+                overlay.updateSelection(globalRect: NSRect(
+                    x: overlay.frame.minX + 100, y: overlay.frame.minY + 100,
+                    width: CGFloat(step) * 8, height: CGFloat(step) * 5
+                ))
+                overlay.orderFrontRegardless()
+                overlay.displayIfNeeded()
+                CATransaction.flush()
+            })
+        }
+        overlay.orderOut(nil)
+        times.sort()
+        print(String(format: "selection update: median %.2f ms, p95 %.2f ms", times[100], times[190]))
+
+        let image = largeImage()
+        let encode = milliseconds {
+            _ = NSImage(cgImage: image, size: NSSize(width: 1500, height: 1000)).pngDataResized(maxDimension: 1600)
+        }
+        print(String(format: "PNG encoding: %.0f ms", encode))
     }
 
     private static func checkSettings() {

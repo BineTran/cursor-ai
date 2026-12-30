@@ -136,15 +136,32 @@ struct ChatTranscript: View {
 private struct QuestionBubble: View {
     let message: ChatMessage
 
+    @State private var showsFullText = false
+
     var body: some View {
         VStack(alignment: .trailing, spacing: Theme.Space.s) {
-            if let data = message.attachedImageData, let image = NSImage(data: data) {
-                Image(nsImage: image)
+            if let image = message.attachedImage {
+                Image(nsImage: image.preview)
                     .resizable()
                     .scaledToFit()
                     .frame(maxWidth: 220, maxHeight: 140)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.inner, style: .continuous))
                     .accessibilityLabel("Ảnh đã gửi")
+            }
+            if let text = message.attachedText {
+                VStack(alignment: .trailing, spacing: Theme.Space.xs) {
+                    Button { showsFullText.toggle() } label: {
+                        Label("Đoạn đã chọn · \(text.count) ký tự", systemImage: "text.quote")
+                            .monospacedDigit()
+                    }
+                    .buttonStyle(QuietTextButtonStyle())
+                    .help(showsFullText ? "Thu gọn" : "Xem hết đoạn đã chọn")
+                    .accessibilityValue(showsFullText ? "Đang mở" : "Đang thu gọn")
+                    if showsFullText {
+                        AttachedTextBody(text: text)
+                            .padding(.horizontal, Theme.Space.s)
+                    }
+                }
             }
             Text(message.content)
                 .font(Theme.Typo.body)
@@ -357,13 +374,13 @@ private struct ChatEmptyState: View {
     }
 
     private var title: String {
-        if session.attachedImageData != nil { return "Hỏi về ảnh vừa chụp" }
+        if session.attachedImage != nil { return "Hỏi về ảnh vừa chụp" }
         if session.attachedText != nil { return "Hỏi về đoạn đã chọn" }
         return "Hỏi nhanh"
     }
 
     private var hint: String {
-        if session.attachedImageData != nil || session.attachedText != nil {
+        if session.attachedImage != nil || session.attachedText != nil {
             return "Gõ câu hỏi bên dưới, hoặc chọn nhanh:"
         }
         return Self.generalHint(
@@ -389,7 +406,7 @@ private struct ChatEmptyState: View {
     @ViewBuilder
     private var suggestions: some View {
         VStack(spacing: 0) {
-            if session.attachedImageData != nil {
+            if session.attachedImage != nil {
                 ForEach(Self.imagePrompts, id: \.title) { item in
                     Button(item.title) { session.send(prompt: item.prompt) }
                 }
