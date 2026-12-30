@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CursorAI: preview giao diện mới</title>
+<link rel="stylesheet" href="icons.css">
+<style>
+:root{
+  --accent:#007aff; --on-accent:#fff;
+  --label:rgba(0,0,0,.85); --label-2:rgba(0,0,0,.62);
+  --fill:rgba(0,0,0,.06); --fill-press:rgba(0,0,0,.11); --bubble:rgba(0,0,0,.07);
+  --sep:rgba(0,0,0,.12); --edge:rgba(0,0,0,.16);
+  --material:rgba(246,246,246,.86); --menu:rgba(248,248,248,.96);
+  --window:#ececec; --group:#f7f7f7; --control:#fff; --code:rgba(0,0,0,.045);
+  --orange:#b25000; --red:#d70015; --orange-bar:#ff9500; --red-bar:#ff3b30; --bar:rgba(0,0,0,.5); --track:rgba(0,0,0,.1);
+  --desk:#b9c6cf; --page:#fff; --page-ink:#222; --page-line:#d9dde1; --sel:#b3d7ff;
+  --shadow:0 10px 28px rgba(0,0,0,.24);
+  --bg:#fff; --ink:#1d1d1f; --ink-2:#5c5c61;
+  color-scheme:light;
+}
+[data-theme=dark]{
+  --accent:#0a84ff;
+  --label:rgba(255,255,255,.88); --label-2:rgba(255,255,255,.62);
+  --fill:rgba(255,255,255,.09); --fill-press:rgba(255,255,255,.15); --bubble:rgba(255,255,255,.11);
+  --sep:rgba(255,255,255,.12); --edge:rgba(255,255,255,.2);
+  --material:rgba(40,40,42,.88); --menu:rgba(48,48,50,.97);
+  --window:#282829; --group:#313133; --control:#48484a; --code:rgba(255,255,255,.06);
+  --orange:#ffb340; --red:#ff6961; --orange-bar:#ff9f0a; --red-bar:#ff453a; --bar:rgba(255,255,255,.55); --track:rgba(255,255,255,.14);
+  --desk:#39444c; --page:#1f2123; --page-ink:#dcdde0; --page-line:#3a3d41; --sel:#2f5f94;
+  --shadow:0 10px 28px rgba(0,0,0,.5);
+  --bg:#161617; --ink:#f2f2f4; --ink-2:#a4a4aa;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased;accent-color:var(--accent);caret-color:var(--accent)}
+button,select,textarea,input{font:inherit;color:inherit}
+button{border:0;background:none;padding:0;cursor:default}
+:focus-visible{outline:3px solid color-mix(in srgb,var(--accent) 55%,transparent);outline-offset:1px}
+::selection{background:var(--sel)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+
+/* Khung của trang preview */
+.bar{position:sticky;top:0;z-index:20;display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;padding:12px 32px;background:var(--bg);border-bottom:1px solid var(--sep)}
+.bar h1{font-size:15px;font-weight:600;margin:0;margin-right:auto}
+.seg{display:inline-flex;background:var(--fill);border-radius:7px;padding:2px}
+.seg button{padding:4px 12px;border-radius:5px}
+.seg button[aria-pressed=true]{background:var(--control);box-shadow:0 1px 2px rgba(0,0,0,.18)}
+.swatches{display:flex;gap:6px;align-items:center;color:var(--ink-2)}
+.swatches button{width:18px;height:18px;border-radius:50%;background:var(--c)}
+.swatches button[aria-pressed=true]{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--c)}
+main{max-width:1520px;margin:0 auto;padding:8px 32px 64px}
+section{padding-top:48px}
+h2{font-size:22px;font-weight:600;letter-spacing:-.01em;margin:0 0 4px}
+.lead{margin:0 0 16px;color:var(--ink-2);font-size:14px;max-width:70ch}
+.stage{background:var(--desk);border-radius:12px;padding:32px;display:flex;flex-wrap:wrap;gap:40px 24px;align-items:flex-start}
+figure{margin:0;min-width:0}
+figcaption{margin-top:12px;font-size:13px;color:var(--label);max-width:430px}
+.page{background:var(--page);color:var(--page-ink);border-radius:8px;padding:28px 32px;font-size:14px;line-height:1.65;width:480px;max-width:100%;position:relative}
+.page p{margin:0 0 12px}
+.page mark{background:var(--sel);color:inherit;padding:2px 0}
+
+/* Bề mặt nổi dùng chung: pill, chat, toast */
+.surface{background:var(--material);-webkit-backdrop-filter:blur(30px) saturate(1.6);backdrop-filter:blur(30px) saturate(1.6);color:var(--label);border-radius:12px;box-shadow:0 0 0 .5px var(--edge),var(--shadow)}
+
+.icon-btn{width:26px;height:26px;border-radius:6px;display:inline-grid;place-items:center;color:var(--label-2);font-size:13px;transition:background .12s,color .12s;flex:none}
+.icon-btn:hover{background:var(--fill);color:var(--label)}
+.icon-btn:active{background:var(--fill-press)}
+.icon-btn[aria-pressed=true]{color:var(--accent)}
+.text-btn{padding:4px 8px;border-radius:6px;font-size:12px;color:var(--label-2);transition:background .12s,color .12s;white-space:nowrap}
+.text-btn:hover{background:var(--fill);color:var(--label)}
+.text-btn:active{background:var(--fill-press)}
+.push{padding:3px 12px;border-radius:6px;background:var(--control);box-shadow:0 0 0 .5px var(--edge),0 1px 1px rgba(0,0,0,.1);white-space:nowrap}
+.push:active{filter:brightness(.92)}
+.push.primary{background:var(--accent);color:var(--on-accent);box-shadow:none}
+.push:disabled{opacity:.45}
+
+/* Thanh nổi */
+.pill{display:inline-flex;align-items:center;padding:4px;border-radius:10px;white-space:nowrap}
+.pill button.act{padding:4px 10px;border-radius:6px;transition:background .12s}
+.pill button.act:hover{background:var(--fill)}
+.pill button.act:active{background:var(--fill-press)}
+.pill .strong{font-weight:600}
+.pill i.div{width:1px;height:16px;background:var(--sep);margin:0 4px}
+.pill .icon-btn{width:24px;height:24px;font-size:11px}
+
+/* Khung chat */
+.chat{width:430px;max-width:100%;height:500px;display:flex;flex-direction:column;overflow:hidden;position:relative}
+.chat header{display:flex;align-items:center;gap:4px;padding:8px 8px 8px 8px;border-bottom:1px solid var(--sep)}
+.model{display:flex;align-items:center;gap:8px;padding:4px 8px;border-radius:6px;margin-right:auto;min-width:0}
+.model:hover{background:var(--fill)}
+.model b{font-weight:600;white-space:nowrap;display:flex;align-items:center;gap:2px}
+.model b .i{font-size:9px;color:var(--label-2)}
+.model span.q{font-size:12px;color:var(--label-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.warn{color:var(--orange)!important;display:inline-flex;align-items:center;gap:2px}
+.log{flex:1;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:16px;overscroll-behavior:contain}
+.q-bubble{align-self:flex-end;max-width:82%;background:var(--bubble);padding:7px 12px;border-radius:8px}
+.a{line-height:1.5}
+.a h3{font-size:15px;font-weight:600;margin:16px 0 4px}
+.a h3:first-child{margin-top:0}
+.a p{margin:0 0 8px}
+.a ul{margin:0 0 8px;padding-left:18px}
+.a li{margin:3px 0;padding-left:2px}
+.a table{border-collapse:collapse;width:100%;margin:4px 0 8px;font-variant-numeric:tabular-nums}
+.a th,.a td{text-align:left;padding:5px 8px 5px 0;border-bottom:1px solid var(--sep)}
+.a th{font-weight:600;font-size:12px}
+.a td+td,.a th+th{text-align:right}
+.code{background:var(--code);border-radius:8px;margin:4px 0 8px;overflow:hidden}
+.code div{display:flex;justify-content:space-between;align-items:center;padding:3px 4px 3px 12px;font-size:12px;color:var(--label-2)}
+.code pre{margin:0;padding:2px 12px 10px;font:12px/1.5 ui-monospace,"SF Mono",Menlo,monospace;overflow:auto}
+.meta{display:flex;align-items:center;font-size:12px;color:var(--label-2);margin-top:4px}
+.meta span{margin-right:auto}
+.caret::after{content:"";display:inline-block;width:2px;height:1em;background:var(--accent);vertical-align:-2px;margin-left:2px;animation:blink 1s steps(2) infinite}
+@keyframes blink{50%{opacity:0}}
+.jump{position:absolute;left:50%;translate:-50% 0;bottom:calc(100% + 10px);display:none;align-items:center;gap:2px;padding:4px 12px 4px 8px;border-radius:14px;font-size:12px;background:var(--menu)}
+.jump.on{display:flex}
+.err p{margin:0 0 4px;display:flex;gap:4px;font-weight:600}
+.err p .i{color:var(--orange)}
+.err small{display:block;font-size:12px;color:var(--label-2);margin:0 0 12px;line-height:1.45}
+.err .row{display:flex;gap:8px}
+.empty{margin:auto 0}
+.empty h3{font-size:15px;font-weight:600;margin:0 0 4px}
+.empty p{margin:0 0 12px;color:var(--label-2);max-width:46ch}
+.go{display:flex;width:calc(100% + 16px);margin:0 -8px;align-items:center;justify-content:space-between;padding:8px;border-radius:6px;text-align:left}
+.go:hover{background:var(--fill)}
+.go .i{font-size:10px;color:var(--label-2)}
+.composer{border-top:1px solid var(--sep);padding:8px;position:relative}
+.ctx{display:flex;align-items:center;gap:6px;padding:0 0 6px 4px;font-size:12px}
+.ctx .t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--label-2)}
+.ctx .t em{font-style:normal;color:var(--label)}
+.ctx.open{align-items:flex-start}
+.ctx.open .t{white-space:normal;max-height:96px;overflow:auto}
+.ctx>.i{color:var(--label-2)}
+.thumb{width:72px;height:48px;border-radius:5px;overflow:hidden;box-shadow:0 0 0 .5px var(--edge);flex:none;background:var(--page)}
+.thumb .sheet{transform:scale(.22);transform-origin:0 0;width:330px}
+.composer textarea{display:block;width:100%;resize:none;border:0;background:none;outline:none;padding:4px 8px;line-height:18px;height:26px;max-height:116px}
+.composer textarea::placeholder{color:var(--label-2);opacity:1}
+.tools{display:flex;justify-content:space-between;align-items:center;margin-top:4px}
+.send{width:26px;height:26px;border-radius:50%;background:var(--accent);color:var(--on-accent);display:grid;place-items:center;font-size:12px}
+.send:disabled{background:var(--fill-press);color:var(--label-2)}
+.send.stop{background:var(--label);color:var(--bg);font-size:10px}
+
+/* Menu */
+.menu{position:absolute;margin:0;inset:auto;border:0;padding:5px;min-width:270px;background:var(--menu);border-radius:8px;font-size:13px}
+.menu button{display:flex;align-items:center;gap:4px;width:100%;padding:3px 10px 3px 4px;border-radius:5px;text-align:left}
+.menu button .i{font-size:11px;visibility:hidden}
+.menu button[aria-checked=true] .i{visibility:visible}
+.menu button small{margin-left:auto;font-size:12px;color:var(--label-2);padding-left:16px;font-variant-numeric:tabular-nums}
+.menu button:hover,.menu button:hover small{background:var(--accent);color:#fff!important}
+.menu .h{font-size:11px;font-weight:600;color:var(--label-2);padding:4px 10px 2px 10px}
+.menu hr{border:0;border-top:1px solid var(--sep);margin:5px 10px}
+
+/* Cài đặt */
+.win{width:560px;max-width:100%;background:var(--window);border-radius:12px;overflow:hidden;box-shadow:0 0 0 .5px var(--edge),var(--shadow);color:var(--label)}
+.title{height:28px;display:grid;place-items:center;font-weight:600;position:relative}
+.lights{position:absolute;left:10px;display:flex;gap:8px}
+.lights span{width:12px;height:12px;border-radius:50%;background:var(--fill-press)}
+.lights span:first-child{background:#ff5f57}
+.tabs{display:flex;justify-content:center;gap:4px;padding:4px 0 8px;border-bottom:1px solid var(--sep)}
+.tabs button{display:flex;flex-direction:column;align-items:center;gap:2px;min-width:68px;padding:5px 8px;border-radius:6px;font-size:11px;color:var(--label-2)}
+.tabs button .i{font-size:17px}
+.tabs button[aria-selected=true]{background:var(--fill);color:var(--accent)}
+.form{padding:16px 20px 20px;height:470px;overflow:auto}
+.form h3{font-size:13px;font-weight:600;margin:20px 0 6px 10px}
+.form h3:first-child{margin-top:0}
+.group{background:var(--group);border-radius:8px;box-shadow:0 0 0 .5px var(--sep)}
+.r{display:flex;align-items:center;gap:12px;padding:8px 10px;min-height:38px}
+.r+.r{border-top:1px solid var(--sep)}
+.r>div:first-child,.r>input[type=radio]+div{flex:1;min-width:0}
+.r small,.note{display:block;font-size:12px;color:var(--label-2)}
+.note{margin:6px 10px 0}
+.val{color:var(--label-2)}
+.tag{font-size:11px;color:var(--label-2);margin-left:4px}
+.quota{display:grid;grid-template-columns:auto 96px 34px;gap:3px 8px;align-items:center;font-size:12px;font-variant-numeric:tabular-nums}
+.quota span:nth-child(3n){text-align:right}
+.track{height:4px;border-radius:2px;background:var(--track);overflow:hidden}
+.track i{display:block;height:100%;background:var(--bar)}
+.track i.o{background:var(--orange-bar)}
+.pick{position:relative;display:inline-flex;align-items:center}
+.pick .i{position:absolute;right:6px;font-size:10px;color:var(--label-2);pointer-events:none}
+.select{appearance:none;border:0;background:var(--control);box-shadow:0 0 0 .5px var(--edge),0 1px 1px rgba(0,0,0,.1);border-radius:6px;padding:3px 26px 3px 10px}
+.sw{appearance:none;width:32px;height:19px;border-radius:10px;background:var(--fill-press);position:relative;transition:background .15s;margin:0;flex:none}
+.sw::after{content:"";position:absolute;width:15px;height:15px;border-radius:50%;background:#fff;top:2px;left:2px;transition:translate .15s;box-shadow:0 1px 2px rgba(0,0,0,.3)}
+.sw:checked{background:var(--accent)}
+.sw:checked::after{translate:13px 0}
+.sw:disabled{opacity:.45}
+.form textarea{width:100%;height:76px;border:0;border-radius:6px;background:var(--control);box-shadow:0 0 0 .5px var(--edge);padding:6px 8px;resize:none;display:block}
+.app{display:flex;align-items:center;gap:8px;width:100%;padding:6px 10px;text-align:left}
+.app+.app{border-top:1px solid var(--sep)}
+.app[aria-selected=true]{background:var(--accent);color:#fff}
+.app .i{font-size:16px}
+.pm{display:flex;border-top:1px solid var(--sep);padding:3px}
+kbd{font:inherit;color:var(--label-2)}
+.ok{display:inline-flex;align-items:center;color:var(--label-2)}
+
+/* Chọn vùng */
+.sheet{background:var(--page);color:var(--page-ink);padding:14px 16px;font-size:13px}
+.sheet table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+.sheet td,.sheet th{padding:5px 8px;border-bottom:1px solid var(--page-line);text-align:right}
+.sheet td:first-child,.sheet th:first-child{text-align:left}
+.screen{position:relative;width:620px;max-width:100%;height:330px;border-radius:8px;overflow:hidden;background:var(--page)}
+.screen .sheet{padding:52px 0 0 64px;width:460px}
+.cut{position:absolute;left:52px;top:36px;width:420px;height:180px;border:1px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.45),0 0 0 1000px rgba(0,0,0,.34)}
+.size{position:absolute;left:52px;top:8px;background:rgba(20,20,20,.88);color:#fff;font-size:11px;font-weight:600;border-radius:5px;padding:2px 8px;font-variant-numeric:tabular-nums;box-shadow:0 0 0 1px rgba(255,255,255,.2)}
+.screen .pill{position:absolute;left:236px;top:228px}
+.toasts{display:grid;gap:16px;justify-items:start}
+.toast{display:inline-flex;align-items:center;gap:6px;padding:8px 14px 8px 10px;border-radius:10px}
+.toast .i{color:var(--label-2)}
+.toast .i.w{color:var(--orange)}
+.icons{display:flex;gap:40px;align-items:flex-end;flex-wrap:wrap}
+.icons figure{text-align:center}
+.menubar{display:flex;align-items:center;gap:18px;height:26px;padding:0 14px;background:var(--material);border-radius:6px;color:var(--label);font-size:13px}
+@media (max-width:640px){.bar,main{padding-left:16px;padding-right:16px}.stage{padding:16px}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+
+<div class="bar">
+  <h1>CursorAI: preview giao diện mới</h1>
+  <div class="swatches" role="group" aria-label="Accent color của máy"><span>Accent của máy</span></div>
+  <div class="seg" role="group" aria-label="Giao diện hệ thống">
+    <button data-t="light" aria-pressed="true">Sáng</button><button data-t="dark" aria-pressed="false">Tối</button>
+  </div>
+</div>
+
+<main>
+<section>
+  <h2>Thanh nổi</h2>
+  <p class="lead">Hiện cạnh con trỏ khi bôi đen text. Chỉ có chữ, không icon trang trí. Rê chuột và nhấn thử để xem trạng thái.</p>
+  <div class="stage">
+    <figure>
+      <div class="page">
+        <p>Biên bản họp ngày 12/12. Cả nhóm thống nhất dời ngày phát hành sang tuần thứ hai của tháng 1.</p>
+        <p><mark>Phần thanh toán còn hai lỗi chặn: hoá đơn bị nhân đôi khi khách bấm lại, và email xác nhận gửi chậm quá 10 phút.</mark></p>
+        <div class="surface pill" id="pill-text"></div>
+      </div>
+    </figure>
+  </div>
+</section>
+
+<section>
+  <h2>Khung chat</h2>
+  <p class="lead">Kích thước thật, 430 × 500. Bấm tên model để mở menu. Ô nhập gõ được và tự cao lên tới 6 dòng.</p>
+  <div class="stage" id="chats"></div>
+</section>
+
+<section>
+  <h2>Chọn vùng màn hình</h2>
+  <p class="lead">Viền trắng 1pt kèm nét tối bên ngoài nên thấy rõ trên mọi nền. Không còn viền phát sáng và 4 chấm góc.</p>
+  <div class="stage">
+    <figure>
+      <div class="screen">
+        <div class="sheet" data-sheet></div>
+        <div class="cut"></div><div class="size">420 × 180</div>
+        <div class="surface pill" id="pill-shot"></div>
+      </div>
+    </figure>
+    <figure>
+      <div class="toasts">
+        <div class="surface toast"><span class="i i-checkmark"></span>Đã copy ảnh vào clipboard</div>
+        <div class="surface toast"><span class="i i-checkmark"></span>Đã lưu ảnh ra Desktop</div>
+        <div class="surface toast"><span class="i i-exclamationmark-triangle-fill w"></span>Chưa có quyền Ghi màn hình</div>
+      </div>
+      <figcaption>Thông báo ngắn, tự ẩn.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section>
+  <h2>Cài đặt</h2>
+  <p class="lead">Dạng cửa sổ Settings chuẩn của macOS. Đủ 3 tab, bấm được. Tài khoản và số liệu là dữ liệu mẫu.</p>
+  <div class="stage" id="settings"></div>
+</section>
+
+<section>
+  <h2>Icon</h2>
+  <p class="lead">Một dòng chữ đang được bôi đen và con trỏ ở cuối dòng: đúng thao tác mở app. Bản 16 px được vẽ lược bớt cho rõ.</p>
+  <div class="stage">
+    <div class="icons" id="icons"></div>
+  </div>
+</section>
+</main>
+
+<div id="menu" class="surface menu" popover role="menu"></div>
+
+<script>
+const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
+const ic=(n,c='')=>`<span class="i i-${n.replaceAll('.','-')} ${c}" aria-hidden="true"></span>`;
+const ib=(n,l,x='')=>`<button class="icon-btn" aria-label="${l}" title="${l}" ${x}>${ic(n)}</button>`;
+
+/* Thanh nổi */
+const pill=a=>`<button class="act strong">Hỏi AI</button><i class="div"></i>${a.map(t=>`<button class="act">${t}</button>`).join('')}<i class="div"></i>${ib('xmark','Đóng')}`;
+$('#pill-text').innerHTML=pill(['Dịch','Giải thích','Tóm tắt']);
+$('#pill-shot').innerHTML=pill(['Copy','Lưu ảnh']);
+
+/* Bảng mẫu, dùng chung cho vùng chụp và ảnh đính kèm */
+const sheet=`<table><tr><th>Kênh</th><th>Tháng 10</th><th>Tháng 11</th></tr><tr><td>Website</td><td>412</td><td>538</td></tr><tr><td>Cửa hàng</td><td>295</td><td>281</td></tr><tr><td>Đại lý</td><td>120</td><td>164</td></tr></table>`;
+$$('[data-sheet]').forEach(e=>e.innerHTML=sheet);
+
+/* Khung chat */
+const ctxText='Phần thanh toán còn hai lỗi chặn: hoá đơn bị nhân đôi khi khách bấm lại, và email xác nhận gửi chậm quá 10 phút.';
+const ctxT=`<div class="ctx">${ic('text.quote')}<span class="t"><em>Đoạn đã chọn</em> · ${ctxText.length} ký tự</span><button class="text-btn" data-expand>Xem hết</button>${ib('xmark','Bỏ đoạn đã chọn')}</div>`;
+const ctxI=`<div class="ctx"><div class="thumb"><div class="sheet">${sheet}</div></div><span class="t"><em>Ảnh vùng đã chụp</em> · 420 × 180</span>${ib('xmark','Bỏ ảnh')}</div>`;
+const meta=m=>`<div class="meta"><span>${m}</span><button class="text-btn">Copy</button><button class="text-btn" data-again>Hỏi lại</button></div>`;
+const chat=o=>`<figure><div class="surface chat" ${o.id?`id="${o.id}"`:''}>
+<header><button class="model" data-menu aria-haspopup="menu"><b>${o.model||'Claude Sonnet'}${ic('chevron.down')}</b><span class="q ${o.warn?'warn':''}">${o.warn?ic('exclamationmark.triangle.fill')+o.warn:(o.q||'work · 5h 42%')}</span></button>
+${ib(o.pin===false?'pin':'pin.fill','Ghim khung chat',`data-pin aria-pressed="${o.pin!==false}"`)}${ib('square.and.pencil','Chat mới')}${ib('xmark','Đóng')}</header>
+<div class="log" tabindex="0" aria-label="Nội dung chat">${o.body}</div>
+<div class="composer"><button class="surface jump">${ic('arrow.down')}Xuống cuối</button>${o.ctx||''}
+<textarea rows="1" aria-label="Câu hỏi" placeholder="${o.ph||'Hỏi tiếp…'}"></textarea>
+<div class="tools">${ib('camera.viewfinder','Chụp một vùng màn hình (⌥⇧S)')}<button class="send" aria-label="Gửi" disabled>${ic('arrow.up')}</button></div></div>
+</div><figcaption>${o.cap}</figcaption></figure>`;
+
+const stream=['<h3>Hai lỗi đang chặn phát hành</h3>','<ul><li><b>Hoá đơn bị nhân đôi:</b> khách bấm lại nút thanh toán khi trang phản hồi chậm, hệ thống tạo thêm một hoá đơn nữa.</li>','<li><b>Email xác nhận chậm:</b> gửi trễ hơn 10 phút, khách tưởng chưa thanh toán nên bấm lại.</li></ul>','<h3>Hai lỗi có thể liên quan</h3>','<p>Email đến chậm khiến khách bấm lại, và lần bấm đó sinh ra hoá đơn thứ hai. Sửa lỗi hoá đơn trước vì nó ảnh hưởng tới tiền của khách.</p>','<p>Cách chặn nhanh nhất là gửi kèm một mã duy nhất cho mỗi lần thanh toán:</p>','<div class="code"><div><span>swift</span><button class="text-btn">Copy</button></div><pre>request.setValue(orderID,\n  forHTTPHeaderField: "Idempotency-Key")</pre></div>','<p>Server thấy mã đã xử lý thì trả lại hoá đơn cũ thay vì tạo mới.</p>','<h3>Việc nên làm trước ngày phát hành</h3>','<ul><li>Khoá nút thanh toán ngay sau lần bấm đầu.</li>','<li>Chuyển email xác nhận sang hàng đợi riêng.</li>','<li>Kiểm tra lại các hoá đơn trùng trong 30 ngày gần nhất.</li></ul>'];
+
+$('#chats').innerHTML=[
+ chat({pin:true,ph:'Nhập câu hỏi hoặc dán ảnh…',cap:'Trống. Trong app, gợi ý đầu đọc clipboard thật, còn ở preview thì chưa. Gợi ý thứ hai điền sẵn vào ô nhập, bấm thử được.',
+  body:`<div class="empty"><h3>Hỏi nhanh</h3><p>Bôi đen text ở app bất kỳ, hoặc giữ chuột phải và kéo để chụp một vùng.</p><button class="go">Tóm tắt clipboard${ic('chevron.right')}</button><button class="go" data-fill="Viết email tiếng Anh với nội dung: ">Soạn email tiếng Anh…${ic('chevron.right')}</button></div>`}),
+ chat({id:'live',ctx:ctxT,cap:'Đang trả lời, chạy lặp được. Cuộn lên khi chữ đang ra: khung chat đứng yên và hiện nút "Xuống cuối". Bấm "Hỏi lại" để chạy lại.',
+  body:`<div class="q-bubble">Tóm tắt các ý chính của nội dung trên bằng gạch đầu dòng ngắn gọn.</div><div class="a"></div>`}),
+ chat({ctx:ctxI,ph:'Hỏi về ảnh này…',model:'GPT-5.6 Luna',q:'Codex',pin:false,cap:'Hỏi về ảnh vừa chụp. Câu trả lời có bảng thật. Khung này chưa ghim.',
+  body:`<div class="q-bubble">Kênh nào tăng mạnh nhất?</div><div class="a"><p><b>Đại lý</b> tăng mạnh nhất theo tỷ lệ, còn <b>Website</b> tăng nhiều đơn nhất.</p><table><tr><th>Kênh</th><th>Thay đổi</th><th>Tỷ lệ</th></tr><tr><td>Đại lý</td><td>+44</td><td>+36,7%</td></tr><tr><td>Website</td><td>+126</td><td>+30,6%</td></tr><tr><td>Cửa hàng</td><td>−14</td><td>−4,7%</td></tr></table>${meta('GPT-5.6 Luna')}</div>`}),
+ chat({ctx:ctxT,ph:'Hỏi về đoạn này…',cap:'Vừa bôi đen text và bấm "Hỏi AI". Đoạn đã chọn nằm ngay trên ô nhập, bấm "Xem hết" để mở.',
+  body:`<div class="empty"><h3>Hỏi về đoạn đã chọn</h3><p>Gõ câu hỏi bên dưới, hoặc chọn nhanh:</p><button class="go">Dịch${ic('chevron.right')}</button><button class="go">Giải thích${ic('chevron.right')}</button><button class="go">Tóm tắt${ic('chevron.right')}</button><button class="go">Cải thiện${ic('chevron.right')}</button></div>`}),
+ chat({warn:'Cần làm mới',model:'Claude Sonnet',cap:'Lỗi. Nói rõ nguyên nhân, nút đầu tiên là cách sửa. "Thử lại" gửi lại đúng câu cũ.',
+  body:`<div class="q-bubble">Dịch đoạn nội dung trên sang tiếng Việt.</div><div class="err"><p>${ic('exclamationmark.triangle.fill')}Token của tài khoản "work" đã hết hạn</p><small>Làm mới token rồi thử lại, hoặc chọn tài khoản khác ở menu phía trên.</small><div class="row"><button class="push primary">Làm mới token</button><button class="push">Thử lại</button><button class="push">Cài đặt…</button></div></div>`})
+].join('');
+
+$$('.chat').forEach(c=>{
+  const t=$('textarea',c), s=$('.send',c);
+  t.oninput=()=>{t.style.height='26px';t.style.height=Math.min(t.scrollHeight,116)+'px';if(!s.classList.contains('stop'))s.disabled=!t.value.trim()};
+  $$('[data-fill]',c).forEach(b=>b.onclick=()=>{t.value=b.dataset.fill;t.focus();t.oninput()});
+  const e=$('[data-expand]',c); if(e)e.onclick=()=>{const x=e.closest('.ctx'),o=x.classList.toggle('open');$('.t',x).innerHTML=o?ctxText:`<em>Đoạn đã chọn</em> · ${ctxText.length} ký tự`;e.textContent=o?'Thu gọn':'Xem hết'};
+  const p=$('[data-pin]',c); p.onclick=()=>{const o=p.getAttribute('aria-pressed')!=='true';p.setAttribute('aria-pressed',o);p.innerHTML=ic(o?'pin.fill':'pin')};
+});
+
+/* Demo trả lời dần: bám đáy trừ khi người xem cuộn lên */
+{const c=$('#live'),log=$('.log',c),a=$('.a',log),j=$('.jump',c),s=$('.send',c);let follow=true,last=0,timer;
+ const gap=()=>log.scrollHeight-log.scrollTop-log.clientHeight, down=()=>{log.scrollTop=log.scrollHeight;last=log.scrollTop};
+ const sync=()=>{if(log.scrollTop<last&&gap()>40)follow=false;else if(gap()<=40)follow=true;last=log.scrollTop;j.classList.toggle('on',!follow)};log.onscroll=sync;
+ j.onclick=()=>{follow=true;down();sync()};
+ const end=()=>{clearInterval(timer);a.classList.remove('caret');s.className='send';s.innerHTML=ic('arrow.up');s.ariaLabel='Gửi';s.disabled=!$('textarea',c).value.trim();a.insertAdjacentHTML('beforeend',meta('Claude Sonnet · work'));$('[data-again]',a).onclick=run;if(follow)down()};
+ function run(){clearInterval(timer);const html=stream.join(''),parts=html.match(/<[^>]+>|[^<\s]+\s*|\s+/g);let i=0;follow=true;last=0;a.innerHTML='';j.classList.remove('on');a.classList.add('caret');
+  s.className='send stop';s.disabled=false;s.ariaLabel='Dừng';s.innerHTML=ic('stop.fill');s.onclick=()=>{if(s.classList.contains('stop'))end()};
+  timer=setInterval(()=>{sync();i+=2;a.innerHTML=parts.slice(0,i).join('');if(follow)down();if(i>=parts.length)end()},70)}
+ run();}
+
+/* Menu model */
+const menu=$('#menu'), mi=(t,on,s='')=>`<button role="menuitemradio" aria-checked="${!!on}">${ic('checkmark')}${t}${s?`<small>${s}</small>`:''}</button>`;
+menu.innerHTML=`<div class="h">Claude</div>${mi('Claude Sonnet',1)}${mi('Claude Opus')}${mi('Claude Haiku')}<div class="h">Codex</div>${mi('GPT-5.6 Luna')}<div class="h">Gemini</div>${mi('Gemini Pro',0,'Chưa đăng nhập')}<hr><div class="h">Tài khoản Claude</div>${mi('work',1,'5h 42%')}${mi('main',0,'Cần làm mới')}<hr>${mi('Làm mới quota')}${mi('Cài đặt…')}`;
+$$('[data-menu]').forEach(b=>b.onclick=()=>{menu.showPopover();const r=b.getBoundingClientRect();menu.style.left=Math.min(r.left,innerWidth-menu.offsetWidth-8)+scrollX+'px';menu.style.top=r.bottom+4+scrollY+'px'});
+menu.onclick=()=>menu.hidePopover();
+
+/* Cài đặt */
+const sw=(l,on,n='')=>`<label class="r"><div>${l}${n?`<small>${n}</small>`:''}</div><input type="checkbox" role="switch" class="sw" ${on?'checked':''}></label>`;
+const bar=(l,p)=>`<span>${l}</span><div class="track"><i class="${p>=65?'o':''}" style="width:${p}%"></i></div><span>${p}%</span>`;
+const tabs={
+ ai:`<h3>Dịch vụ</h3><div class="group"><div class="r"><div>Claude</div><span class="val">1/2 tài khoản dùng được</span></div><div class="r"><div>Codex</div><span class="val">Đã đăng nhập</span></div><div class="r"><div>Gemini</div><span class="warn">${ic('exclamationmark.triangle.fill')}Chưa đăng nhập</span></div></div>
+ <h3>Tài khoản Claude</h3><div class="group"><label class="r"><input type="radio" name="p" checked><div>work<span class="tag">Max</span><small>work@example.com</small></div><div class="quota">${bar('5 giờ',42)}${bar('7 ngày',71)}</div></label><label class="r"><input type="radio" name="p"><div>main<span class="tag">Pro</span><small>main@example.com</small></div><span class="warn">${ic('exclamationmark.triangle.fill')}Cần làm mới</span><button class="push">Làm mới token</button></label></div>
+ <h3>Trả lời</h3><div class="group"><div class="r"><div>Model mặc định</div><span class="pick"><select class="select" aria-label="Model mặc định"><option>Claude Sonnet</option><option>Claude Opus</option><option>GPT-5.6 Luna</option></select>${ic("chevron.up.chevron.down")}</span></div><div class="r" style="display:block"><div style="margin-bottom:6px">Chỉ dẫn cho AI</div><textarea aria-label="Chỉ dẫn cho AI">Bạn là trợ lý AI nhanh, chính xác và ngắn gọn. Trả lời cùng ngôn ngữ với người dùng.</textarea></div></div>`,
+ act:`<h3>Bôi đen text</h3><div class="group">${sw('Hiện thanh nổi khi bôi đen text',1)}${sw('Hỗ trợ app Electron và web',1,'Dùng ⌘C khi app không cho đọc trực tiếp, sau đó trả lại clipboard cũ.')}</div>
+ <h3>Kéo chuột phải để chụp</h3><div class="group">${sw('Bật kéo chuột phải để chụp một vùng',1)}<div class="r"><div>Phím bổ trợ</div><span class="pick"><select class="select" aria-label="Phím bổ trợ"><option>Không cần</option><option>⌥ Option</option><option>⌘ Command</option><option>⇧ Shift</option><option>⌃ Control</option></select>${ic("chevron.up.chevron.down")}</span></div><div class="r"><div>Khoảng kéo tối thiểu<small>Kéo ngắn hơn mức này thì vẫn là click chuột phải.</small></div><input type="range" min="6" max="36" step="2" value="12" aria-label="Khoảng kéo tối thiểu" oninput="this.nextElementSibling.textContent=this.value+' px'"><span class="val" style="width:36px;text-align:right">12 px</span></div></div>
+ <h3>Không chạy trong các app này</h3><div class="group" role="listbox" aria-label="App bỏ qua"><button class="app" role="option" aria-selected="false">${ic('app.dashed')}Blender</button><button class="app" role="option" aria-selected="false">${ic('app.dashed')}Figma</button><div class="pm">${ib('plus','Thêm app')}${ib('minus','Xoá app đang chọn')}</div></div><p class="note">App thật sẽ hiện đúng icon của từng app.</p>
+ <h3>Khung chat</h3><div class="group">${sw('Giữ khung chat mở khi bấm ra ngoài',1)}<div class="r"><div>Mở hoặc ẩn khung chat</div><kbd>⌥ Space</kbd></div><div class="r"><div>Chụp một vùng màn hình</div><kbd>⌥ ⇧ S</kbd></div></div>`,
+ perm:`<h3>Quyền trên macOS</h3><div class="group"><div class="r"><div>Trợ năng (Accessibility)<small>Để biết khi nào bạn bôi đen text hoặc kéo chuột phải.</small></div><span class="ok">${ic('checkmark')}Đã cấp</span></div><div class="r"><div>Ghi màn hình (Screen Recording)<small>Để chụp đúng vùng bạn kéo chọn.</small></div><button class="push primary">Cấp quyền…</button></div></div><p class="note">Đã cấp mà vẫn báo thiếu? Xoá CursorAI khỏi danh sách trong System Settings rồi thêm lại.</p><p style="margin:16px 0 0;text-align:right"><button class="push">Kiểm tra lại</button></p>`};
+const T=[['ai','AI','text.bubble'],['act','Thao tác','cursorarrow.motionlines'],['perm','Quyền','hand.raised']];
+$('#settings').innerHTML=['ai','act'].map(first=>`<figure><div class="win"><div class="title"><div class="lights"><span></span><span></span><span></span></div>CursorAI</div><div class="tabs" role="tablist">${T.map(t=>`<button role="tab" data-tab="${t[0]}" aria-selected="${t[0]===first}">${ic(t[2])}${t[1]}</button>`).join('')}</div><div class="form">${tabs[first].replaceAll('name="p"',`name="p-${first}"`)}</div></div></figure>`).join('');
+document.addEventListener('click',e=>{const t=e.target.closest('[data-tab]');if(t){const w=t.closest('.win');$$('[data-tab]',w).forEach(x=>x.setAttribute('aria-selected',x===t));$('.form',w).innerHTML=tabs[t.dataset.tab];$('.form',w).scrollTop=0}
+ const a=e.target.closest('.app');if(a)$$('.app',a.parentNode).forEach(x=>x.setAttribute('aria-selected',x===a))});
+
+/* Icon */
+const arrow='M0 0V17L4 13.2L6.6 19.2L9.2 18.1L6.7 12.2H12Z';
+const plate='<rect x="100" y="100" width="824" height="824" rx="185" fill="#f7f8fa"/><rect x="104" y="104" width="816" height="816" rx="181" fill="none" stroke="#000" stroke-opacity=".12" stroke-width="8"/>';
+const big=`${plate}<g fill="#c3c8cf"><rect x="222" y="262" width="580" height="54" rx="27"/><rect x="222" y="606" width="250" height="54" rx="27"/><rect x="222" y="736" width="190" height="54" rx="27"/></g><rect x="190" y="388" width="410" height="146" rx="16" fill="#0a6cff"/><rect x="222" y="434" width="330" height="54" rx="27" fill="#fff"/><path d="${arrow}" transform="translate(560 452) scale(19.5)" fill="#111" stroke="#fff" stroke-width="2.6" stroke-linejoin="round" paint-order="stroke"/>`;
+const small=`${plate}<rect x="190" y="270" width="470" height="230" rx="30" fill="#0a6cff"/><path d="${arrow}" transform="translate(470 370) scale(24)" fill="#111" stroke="#fff" stroke-width="3.4" stroke-linejoin="round" paint-order="stroke"/>`;
+const svg=(s,b)=>`<svg width="${s}" height="${s}" viewBox="0 0 1024 1024" role="img" aria-label="Icon ${s} px">${b}</svg>`;
+const glyph=`<svg width="18" height="18" viewBox="0 0 18 18" role="img" aria-label="Icon menu bar" fill="currentColor"><rect x="1" y="3.5" width="9.5" height="4.6" rx="1.2"/><path d="${arrow}" transform="translate(8 5.4) scale(.6)" stroke="var(--window)" stroke-width="3" paint-order="stroke"/></svg>`;
+$('#icons').innerHTML=[[256,big],[128,big],[32,big],[16,small]].map(([s,b])=>`<figure>${svg(s,b)}<figcaption>${s} px</figcaption></figure>`).join('')+`<figure><div class="menubar">${glyph}<span>10:28</span></div><figcaption>Menu bar</figcaption></figure>`;
+
+/* Sáng, tối và accent */
+$$('[data-t]').forEach(b=>b.onclick=()=>{document.documentElement.dataset.theme=b.dataset.t;$$('[data-t]').forEach(x=>x.setAttribute('aria-pressed',x===b))});
+[['Xanh dương',''],['Tím','#953d96'],['Cam','#c25700'],['Xanh lá','#3a7d2c'],['Xám','#6b6b70']].forEach(([n,c],k)=>{const b=document.createElement('button');b.style.setProperty('--c',c||'#007aff');b.title=b.ariaLabel=n;b.setAttribute('aria-pressed',k===0);
+ b.onclick=()=>{c?document.documentElement.style.setProperty('--accent',c):document.documentElement.style.removeProperty('--accent');$$('.swatches button').forEach(x=>x.setAttribute('aria-pressed',x===b))};$('.swatches').append(b)});
+if(new URLSearchParams(location.search).get('theme')==='dark'||(!location.search&&matchMedia('(prefers-color-scheme:dark)').matches))$('[data-t=dark]').click();
+</script>
+</body>
+</html>
