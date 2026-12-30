@@ -565,6 +565,27 @@ enum SnapshotRenderer {
         }
         overlay.orderOut(nil)
         times.sort()
+
+        // A 1000 Hz mouse for half a second: one update per refresh, always with the newest point
+        var applied: [Int] = []
+        let frames = FrameThrottle<Int> { applied.append($0) }
+        var submit: [Double] = []
+        let began = ContinuousClock.now
+        for move in 1...500 {
+            submit.append(milliseconds { frames.submit(move, on: screen) })
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.001))
+        }
+        let elapsed = (ContinuousClock.now - began) / .seconds(1)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        frames.stop()
+        submit.sort()
+        print(String(format: "500 mouse moves in %.2f s: %d updates, median cost of a move %.4f ms",
+                     elapsed, applied.count, submit[250]))
+        expect(applied.last == 500, "drag: the newest position is always shown")
+        expect(Double(applied.count) <= elapsed * Double(screen.maximumFramesPerSecond) + 10,
+               "drag: at most one update per screen refresh")
+        let create = milliseconds { _ = SelectionOverlayWindow(screen: screen) }
+        print(String(format: "creating the overlay: %.1f ms", create))
         print(String(format: "selection update: median %.2f ms, p95 %.2f ms", times[100], times[190]))
 
         let image = largeImage()

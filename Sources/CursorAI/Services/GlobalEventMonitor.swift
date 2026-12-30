@@ -118,6 +118,10 @@ final class GlobalEventMonitor {
             if let tap = eventTap {
                 CGEvent.tapEnable(tap: tap, enable: true)
             }
+            if case .dragging = rightState {
+                // The mouse-up may be lost, which would leave the overlay on screen
+                onRegionDragCancelled?()
+            }
             rightState = .idle
             return Unmanaged.passUnretained(event)
         }

@@ -16,6 +16,9 @@ final class OverlayCoordinator {
     private var currentSelectedText: String?
     private var currentPillAnchor: NSPoint = .zero
     private var frozenRegionRect: NSRect?
+    private lazy var dragFrames = FrameThrottle<(start: NSPoint, current: NSPoint)> { [weak self] drag in
+        self?.handleRegionDrag(start: drag.start, current: drag.current)
+    }
 
     private init() {}
 
@@ -61,7 +64,9 @@ final class OverlayCoordinator {
         }
 
         monitor.onRegionDragUpdated = { [weak self] start, current in
-            self?.handleRegionDrag(start: start, current: current)
+            self?.dragFrames.submit(
+                (start, current), on: CoordinateBridge.screenContaining(appKitPoint: current)
+            )
         }
 
         monitor.onRegionDragFinished = { [weak self] rect in
@@ -109,7 +114,7 @@ final class OverlayCoordinator {
 
     // MARK: - Right-Click Drag Region Selection
 
-    /// Runs for every mouse move, so it only does what each move needs.
+    /// Runs once per screen refresh during a drag.
     private func handleRegionDrag(start: NSPoint, current: NSPoint) {
         let rect = NSRect(
             x: min(start.x, current.x),
@@ -133,6 +138,7 @@ final class OverlayCoordinator {
     }
 
     private func handleRegionDragFinished(rect: NSRect) {
+        dragFrames.stop()
         frozenRegionRect = rect
         let screen = CoordinateBridge.screenContaining(appKitPoint: NSPoint(x: rect.midX, y: rect.midY))
         if selectionWindow == nil {
@@ -280,6 +286,7 @@ final class OverlayCoordinator {
     }
 
     func dismissSelectionOverlay() {
+        dragFrames.stop()
         selectionWindow?.resetInteractiveCursorIfNeeded()
         selectionWindow?.orderOut(nil)
         selectionWindow = nil
