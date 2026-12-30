@@ -126,6 +126,8 @@ struct ChatMessage: Identifiable, Equatable {
     var content: String
     let timestamp: Date
     let modelLabel: String?
+    /// Claude account that produced this answer, so an auth error can name and refresh it.
+    let ccxProfile: String?
     var isStreaming: Bool
     var isError: Bool
     let attachedImageData: Data?
@@ -136,6 +138,7 @@ struct ChatMessage: Identifiable, Equatable {
         content: String,
         timestamp: Date = Date(),
         modelLabel: String? = nil,
+        ccxProfile: String? = nil,
         isStreaming: Bool = false,
         isError: Bool = false,
         attachedImageData: Data? = nil
@@ -145,6 +148,7 @@ struct ChatMessage: Identifiable, Equatable {
         self.content = content
         self.timestamp = timestamp
         self.modelLabel = modelLabel
+        self.ccxProfile = ccxProfile
         self.isStreaming = isStreaming
         self.isError = isError
         self.attachedImageData = attachedImageData

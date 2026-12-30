@@ -1,0 +1,405 @@
+#if DEBUG
+import AppKit
+import SwiftUI
+
+/// `CursorAI --snapshots <dir>`: renders every state with sample data to PNG in Light and Dark,
+/// and runs a few self-checks. No event tap, no CLI calls, no network.
+@MainActor
+enum SnapshotRenderer {
+    private(set) static var failures = 0
+    private static var directory = URL(fileURLWithPath: ".")
+
+    static func run(directory path: String) {
+        directory = URL(fileURLWithPath: path, isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        NSApp.setActivationPolicy(.prohibited)
+        FloatingSurface.usesFlatFill = true
+        // Never touch the user's clipboard
+        ChatSessionStore.pasteboard = NSPasteboard(name: .init("CursorAI.snapshots"))
+
+        let settings = AppSettings.shared
+        let savedModel = settings.selectedModelID
+        let savedProfile = settings.selectedCCXProfile
+        defer {
+            settings.selectedModelID = savedModel
+            settings.selectedCCXProfile = savedProfile
+        }
+
+        loadSampleAccounts()
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            let suffix = name == .aqua ? "light" : "dark"
+            let appearance = NSAppearance(named: name)!
+            NSApp.appearance = appearance
+            renderOverlays(suffix, appearance)
+            renderChat(suffix, appearance)
+        }
+        NSApp.appearance = nil
+        checkMarkdown()
+        checkRetry()
+        checkScrollFollower()
+        checkLiveScroll()
+        checkEditor()
+        print(failures == 0 ? "All checks passed" : "\(failures) check(s) failed")
+    }
+
+    // MARK: - Rendering
+
+    private static func host(_ view: some View, size: NSSize?, _ appearance: NSAppearance?) -> NSWindow {
+        let hosting = NSHostingView(rootView: view)
+        let size = size ?? hosting.fittingSize
+        let window = NSWindow(
+            contentRect: NSRect(origin: NSPoint(x: -20000, y: -20000), size: size),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.appearance = appearance
+        window.backgroundColor = .clear
+        window.isOpaque = false
+        window.contentView = hosting
+        window.setContentSize(size)
+        window.orderFrontRegardless()
+        settle()
+        return window
+    }
+
+    private static func settle(_ seconds: TimeInterval = 0.15) {
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds))
+    }
+
+    private static func save(_ window: NSWindow, _ name: String) {
+        guard let view = window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+            return expect(false, "render \(name)")
+        }
+        window.appearance?.performAsCurrentDrawingAppearance {
+            view.cacheDisplay(in: view.bounds, to: rep)
+        }
+        try? rep.representation(using: .png, properties: [:])?.write(to: directory.appendingPathComponent("\(name).png"))
+        window.orderOut(nil)
+    }
+
+    static func snapshot(_ view: some View, _ name: String, size: NSSize? = nil, _ appearance: NSAppearance) {
+        save(host(view, size: size, appearance), name)
+    }
+
+    private static func renderOverlays(_ suffix: String, _ appearance: NSAppearance) {
+        let pills = VStack(alignment: .leading, spacing: 16) {
+            FloatingPillView(mode: .textSelection, onDismiss: {})
+            FloatingPillView(mode: .screenshotRegion, onDismiss: {})
+            ToastView(message: "Đã làm mới quota", kind: .success)
+            ToastView(message: "Chưa có quyền Ghi màn hình", kind: .warning)
+        }
+        .padding(20)
+        snapshot(pills, "pill-\(suffix)", appearance)
+    }
+
+    // MARK: - Chat states
+
+    private static var chat: MiniChatView {
+        MiniChatView(
+            session: .shared, discovery: .shared, settings: .shared,
+            onClose: {}, onOpenSettings: {}, onStartScreenshot: {}
+        )
+    }
+
+    private static let standard = NSSize(width: 430, height: 500)
+
+    private static func reset(text: String? = nil, image: Bool = false, _ messages: [ChatMessage] = []) {
+        let session = ChatSessionStore.shared
+        session.resetEmpty()
+        session.attachedText = text
+        if image {
+            session.attachedImageData = sampleImage()
+            session.attachedImageSize = CGSize(width: 420, height: 180)
+        }
+        session.messages = messages
+        session.isStreaming = messages.last?.isStreaming ?? false
+        AppSettings.shared.selectedModelID = "claude_ccx:sonnet"
+        AppSettings.shared.selectedCCXProfile = "work"
+    }
+
+    private static func renderChat(_ suffix: String, _ appearance: NSAppearance) {
+        let session = ChatSessionStore.shared
+        let settings = AppSettings.shared
+        let question = ChatMessage(role: .user, content: QuickActionPreset.summarize.autoPrompt ?? "")
+        func answer(_ text: String, streaming: Bool = false) -> ChatMessage {
+            ChatMessage(role: .assistant, content: text, modelLabel: "Claude Sonnet · work", ccxProfile: "work", isStreaming: streaming)
+        }
+
+        ChatSessionStore.pasteboard.clearContents()
+        ChatSessionStore.pasteboard.setString("sample", forType: .string)
+
+        reset()
+        snapshot(chat, "chat-empty-\(suffix)", size: standard, appearance)
+        reset(text: sampleText)
+        snapshot(chat, "chat-text-\(suffix)", size: standard, appearance)
+        reset(image: true)
+        snapshot(chat, "chat-image-\(suffix)", size: standard, appearance)
+        reset(text: sampleText, [question, answer("", streaming: true)])
+        snapshot(chat, "chat-waiting-\(suffix)", size: standard, appearance)
+        reset(text: sampleText, [question, answer(sampleAnswer)])
+        snapshot(chat, "chat-answer-\(suffix)", size: NSSize(width: 430, height: 900), appearance)
+
+        reset([question, ChatMessage(
+            role: .assistant, content: "API Error: 401 OAuth token has expired", ccxProfile: "main", isError: true
+        )])
+        settings.selectedCCXProfile = "main"
+        snapshot(chat, "chat-error-token-\(suffix)", size: standard, appearance)
+        reset([question, ChatMessage(
+            role: .assistant, content: "Codex không trả về kết quả (exit 1).", isError: true
+        )])
+        settings.selectedModelID = "codex:long"
+        snapshot(chat, "chat-error-other-\(suffix)", size: standard, appearance)
+
+        // Hard case: smallest window, long model name, 5,000 characters of context, several draft lines
+        reset(text: String(repeating: "Một đoạn văn dài để thử. ", count: 200), [question, answer(sampleAnswer)])
+        settings.selectedModelID = "claude_ccx:long"
+        session.draftInput = "Dòng một\nDòng hai\nDòng ba, dài hơn một chút để thấy chữ tự xuống dòng trong ô nhập"
+        snapshot(chat, "chat-narrow-\(suffix)", size: NSSize(width: 360, height: 340), appearance)
+        reset()
+    }
+
+    // MARK: - Checks
+
+    private static func expect(_ condition: Bool, _ name: String) {
+        print("\(condition ? "ok  " : "FAIL") \(name)")
+        if !condition { failures += 1 }
+    }
+
+    private static func checkMarkdown() {
+        typealias Line = MarkdownParser.ProseLine
+        expect(MarkdownParser.parse("## Tiêu đề\n- một\n  - hai\n- ba") == [.prose([
+            Line(kind: .heading(level: 2), text: "Tiêu đề", startsBlock: false),
+            Line(kind: .item(marker: "•", depth: 0), text: "một", startsBlock: false),
+            Line(kind: .item(marker: "•", depth: 1), text: "hai", startsBlock: false),
+            Line(kind: .item(marker: "•", depth: 0), text: "ba", startsBlock: false)
+        ])], "markdown: heading and nested list")
+        expect(MarkdownParser.parse("1. a\n   ```swift\n   let x = 1\n     y\n   ```") == [
+            .prose([Line(kind: .item(marker: "1.", depth: 0), text: "a", startsBlock: false)]),
+            .code(language: "swift", code: "let x = 1\n  y")
+        ], "markdown: fence inside a list loses its indentation")
+        expect(MarkdownParser.parse("```\nlet x") == [.code(language: "", code: "let x")], "markdown: open fence while streaming")
+        expect(MarkdownParser.parse("| A | B |\n|---|--:|\n| 1 | `x|y` |\n| 2 |") == [
+            .table(header: ["A", "B"], rows: [["1", "`x|y`"], ["2", ""]], trailing: [false, true])
+        ], "markdown: table")
+        expect(MarkdownParser.parse("a | b\nc") == [.prose([
+            Line(kind: .paragraph, text: "a | b", startsBlock: false),
+            Line(kind: .paragraph, text: "c", startsBlock: false)
+        ])], "markdown: a pipe alone is not a table")
+        expect(MarkdownParser.parse("a\n\n---\n#tag") == [
+            .prose([Line(kind: .paragraph, text: "a", startsBlock: false)]), .rule,
+            .prose([Line(kind: .paragraph, text: "#tag", startsBlock: false)])
+        ], "markdown: rule, hashtag is not a heading")
+        expect(MarkdownStyler.parseInline("[x](file:///etc/hosts)")?.runs.allSatisfy { $0.link == nil } == true
+            && MarkdownStyler.parseInline("[x](https://a.vn)")?.runs.contains { $0.link != nil } == true,
+            "markdown: only web and mail links are clickable")
+
+        let view = ProseTextView.make()
+        view.frame.size.width = 300
+        view.apply(MarkdownStyler.attributed([Line(kind: .paragraph, text: "xin chào", startsBlock: false)]))
+        view.setSelectedRange(NSRange(location: 0, length: 3))
+        view.apply(MarkdownStyler.attributed([
+            Line(kind: .paragraph, text: "xin chào bạn", startsBlock: false),
+            Line(kind: .paragraph, text: "dòng hai", startsBlock: false)
+        ]))
+        expect(view.selectedRange() == NSRange(location: 0, length: 3) && view.string == "xin chào bạn\ndòng hai",
+               "prose: selection survives streaming")
+    }
+
+    private static func checkRetry() {
+        let session = ChatSessionStore.shared
+        reset([
+            ChatMessage(role: .user, content: "một"), ChatMessage(role: .assistant, content: "1"),
+            ChatMessage(role: .user, content: "hai"), ChatMessage(role: .assistant, content: "lỗi", isError: true)
+        ])
+        let prompt = session.removeLastExchange()
+        expect(prompt == "hai" && session.messages.map(\.content) == ["một", "1"], "retry: removes only the last exchange")
+        reset()
+        expect(session.removeLastExchange() == nil, "retry: nothing to retry in an empty chat")
+        ChatSessionStore.pasteboard.clearContents()
+        expect(!session.summarizeClipboard() && session.messages.isEmpty, "clipboard: empty clipboard sends nothing")
+    }
+
+    private static func checkScrollFollower() {
+        typealias Metrics = ScrollFollower.Metrics
+        var follower = ScrollFollower()
+        expect(follower.update(from: Metrics(offset: 100, content: 400, viewport: 300),
+                               to: Metrics(offset: 100, content: 430, viewport: 300)), "follow: new text scrolls to the end")
+        _ = follower.update(from: Metrics(offset: 130, content: 430, viewport: 300),
+                            to: Metrics(offset: 120, content: 430, viewport: 300))
+        expect(!follower.isFollowing, "follow: a small scroll up stops it")
+        expect(!follower.update(from: Metrics(offset: 120, content: 430, viewport: 300),
+                                to: Metrics(offset: 120, content: 600, viewport: 300)), "follow: stays put afterwards")
+        expect(follower.showsJumpButton, "follow: shows the jump button")
+        _ = follower.update(from: Metrics(offset: 120, content: 600, viewport: 300),
+                            to: Metrics(offset: 280, content: 600, viewport: 300))
+        expect(follower.isFollowing, "follow: resumes near the end")
+    }
+
+    /// Drives the real scroll view: stream text, scroll up, stream more.
+    private static func checkLiveScroll() {
+        let session = ChatSessionStore.shared
+        reset([
+            ChatMessage(role: .user, content: "Hỏi"),
+            ChatMessage(role: .assistant, content: "Bắt đầu", isStreaming: true)
+        ])
+        let window = host(chat, size: standard, NSAppearance(named: .aqua))
+        defer { window.orderOut(nil); reset() }
+        func stream() {
+            for index in 0..<25 {
+                session.messages[1].content += "\n\nĐoạn \(index) có thêm chữ để khung chat phải cuộn xuống."
+                settle(0.02)
+            }
+            settle()
+        }
+        stream()
+        guard let scroll = transcriptScrollView(in: window.contentView) else {
+            return expect(false, "live scroll: found the scroll view")
+        }
+        func gap() -> CGFloat {
+            (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.maxY
+        }
+        expect(gap() < 2 && scroll.contentView.bounds.minY > 50, "live scroll: follows the stream (gap \(Int(gap())))")
+
+        let target = scroll.contentView.bounds.minY - 120
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: target))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        settle()
+        stream()
+        expect(abs(scroll.contentView.bounds.minY - target) < 2, "live scroll: stays where the reader is")
+        if let view = window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?
+                .write(to: directory.appendingPathComponent("chat-scrolled-up.png"))
+        }
+
+        session.messages[1].isStreaming = false
+        session.messages += [
+            ChatMessage(role: .user, content: "Câu nữa"),
+            ChatMessage(role: .assistant, content: "Trả lời", isStreaming: true)
+        ]
+        settle(0.3)
+        expect(gap() < 2, "live scroll: a new question returns to the end (gap \(Int(gap())))")
+    }
+
+    private static func transcriptScrollView(in view: NSView?) -> NSScrollView? {
+        guard let view else { return nil }
+        if let scroll = view as? NSScrollView, !(scroll.documentView is NSTextView), scroll.frame.height > 150 { return scroll }
+        return view.subviews.lazy.compactMap { transcriptScrollView(in: $0) }.first
+    }
+
+    private static func checkEditor() {
+        func key(_ code: UInt16, _ characters: String, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
+                             context: nil, characters: characters, charactersIgnoringModifiers: characters,
+                             isARepeat: false, keyCode: code)!
+        }
+        let view = PromptTextView(usingTextLayoutManager: false)
+        view.frame = NSRect(x: 0, y: 0, width: 300, height: 26)
+        view.font = .systemFont(ofSize: 13)
+        var submits = 0, escapes = 0
+        view.onSubmit = { submits += 1 }
+        view.onEscape = { escapes += 1 }
+
+        view.string = "abc"
+        let oneLine = view.fittingHeight(forWidth: 300, maxLines: 6)
+        view.keyDown(with: key(36, "\r"))
+        expect(submits == 1, "editor: Enter sends")
+        view.keyDown(with: key(36, "\r", .shift))
+        expect(submits == 1 && view.string.contains("\n"), "editor: Shift+Enter adds a line")
+        view.string = Array(repeating: "x", count: 20).joined(separator: "\n")
+        let many = view.fittingHeight(forWidth: 300, maxLines: 6)
+        expect(oneLine < 30 && many > oneLine * 3 && many < 120, "editor: grows from 1 to 6 lines (\(oneLine) → \(many))")
+
+        view.string = ""
+        view.setMarkedText("tiê", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        expect(view.hasMarkedText(), "editor: composing")
+        view.keyDown(with: key(36, "\r"))
+        view.keyDown(with: key(53, "\u{1b}"))
+        expect(submits == 1 && escapes == 0, "editor: Enter and Esc go to the input method while composing")
+        view.unmarkText()
+        view.replaceFromOutside("Viết email")
+        expect(view.selectedRange().location == 10, "editor: caret goes to the end of filled-in text")
+
+        ChatSessionStore.pasteboard.clearContents()
+        ChatSessionStore.pasteboard.setData(sampleImage(), forType: .png)
+        var pastedImage = false
+        view.onPasteImage = { pastedImage = true }
+        let item = NSMenuItem(title: "", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        let valid = view.validateUserInterfaceItem(item)
+        view.paste(nil)
+        expect(valid && pastedImage, "editor: an image alone can be pasted")
+    }
+
+    // MARK: - Sample data
+
+    private static func loadSampleAccounts() {
+        let discovery = AIDiscoveryService.shared
+        func quota(_ pct: Int) -> CCXQuotaWindow { CCXQuotaWindow(pct: pct, resetsAt: nil, locked: false) }
+        func profile(_ name: String, _ plan: String, _ state: String, _ five: Int?, _ seven: Int?) -> CCXProfile {
+            CCXProfile(name: name, email: nil, plan: plan, state: state, running: 0,
+                       fiveHour: five.map(quota), sevenDay: seven.map(quota), tokenExpiresAt: nil, error: nil)
+        }
+        discovery.ccxProfiles = [
+            profile("work", "max", "ok", 42, 18), profile("main", "pro", "stale", nil, nil), profile("side", "pro", "ok", 88, 67)
+        ]
+        discovery.defaultCCXProfileName = "work"
+        func model(_ id: String, _ provider: AIProviderKind, _ name: String) -> AIModelOption {
+            AIModelOption(id: id, provider: provider, modelID: id, displayName: name, subtitle: "", supportsImages: true)
+        }
+        discovery.availableModels = [
+            model("claude_ccx:sonnet", .claudeCCX, "Claude Sonnet"),
+            model("claude_ccx:long", .claudeCCX, "Claude Sonnet với một cái tên model rất là dài"),
+            model("codex:long", .codex, "GPT-5.6 Luna"),
+            model("gemini:pro", .gemini, "Gemini Pro")
+        ]
+        discovery.providerStatuses = [
+            ProviderStatus(provider: .claudeCCX, isInstalled: true, isAuthenticated: true, binaryPath: "/usr/local/bin/ccx", detail: "2/3 tài khoản dùng được"),
+            ProviderStatus(provider: .codex, isInstalled: true, isAuthenticated: true, binaryPath: "/usr/local/bin/codex", detail: "Đã đăng nhập"),
+            ProviderStatus(provider: .gemini, isInstalled: true, isAuthenticated: false, binaryPath: "/usr/local/bin/gemini", detail: "Chưa đăng nhập")
+        ]
+    }
+
+    private static let sampleText = "Khách bấm lại nút thanh toán khi trang phản hồi chậm, hệ thống tạo thêm một hoá đơn nữa. Email xác nhận gửi trễ hơn 10 phút."
+
+    private static let sampleAnswer = """
+    ## Hai lỗi đang chặn phát hành
+    - **Hoá đơn bị nhân đôi:** khách bấm lại nút thanh toán khi trang phản hồi chậm, hệ thống tạo thêm một hoá đơn nữa.
+      - Chỉ xảy ra trên `checkout/v2`
+      - Xem [tài liệu](https://example.com)
+    - **Email xác nhận chậm:** gửi trễ hơn 10 phút.
+
+    ### Cách sửa
+    Gửi kèm một mã *duy nhất* cho mỗi lần thanh toán:
+
+    ```swift
+    request.setValue(orderID,
+      forHTTPHeaderField: "Idempotency-Key")
+    ```
+
+    | Kênh | Thay đổi | Tỷ lệ |
+    |---|--:|--:|
+    | Đại lý | +44 | +36,7% |
+    | Website | +126 | +30,6% |
+
+    > Sửa lỗi hoá đơn trước.
+
+    1. Khoá nút thanh toán ngay sau lần bấm đầu.
+    2. Chuyển email xác nhận sang hàng đợi riêng.
+    - [x] Đã báo khách
+    - [ ] Kiểm tra hoá đơn trùng
+    """
+
+    private static func sampleImage() -> Data {
+        let image = NSImage(size: NSSize(width: 420, height: 180), flipped: false) { rect in
+            NSColor.white.setFill()
+            rect.fill()
+            for (index, height) in [60.0, 110, 80, 140].enumerated() {
+                NSColor.systemTeal.setFill()
+                NSRect(x: 40 + Double(index) * 90, y: 20, width: 50, height: height).fill()
+            }
+            return true
+        }
+        return image.pngDataResized(maxDimension: 420)?.data ?? Data()
+    }
+}
+#endif

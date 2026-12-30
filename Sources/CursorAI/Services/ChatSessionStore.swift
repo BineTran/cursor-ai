@@ -5,6 +5,8 @@ import Foundation
 @MainActor
 final class ChatSessionStore: ObservableObject {
     static let shared = ChatSessionStore()
+    /// Replaced by a private pasteboard in snapshot runs.
+    static var pasteboard = NSPasteboard.general
 
     @Published var messages: [ChatMessage] = []
     @Published var attachedText: String?
@@ -54,7 +56,7 @@ final class ChatSessionStore: ObservableObject {
     }
 
     func attachImageFromPasteboard() -> Bool {
-        let pb = NSPasteboard.general
+        let pb = Self.pasteboard
         if let image = NSImage(pasteboard: pb),
            let png = image.pngDataResized(maxDimension: 1600) {
             attachedImageData = png.data
@@ -92,6 +94,32 @@ final class ChatSessionStore: ObservableObject {
         send(prompt: trimmed)
     }
 
+    /// Sends the last question again, replacing its answer instead of appending a duplicate pair.
+    func retryLast() {
+        guard let prompt = removeLastExchange() else { return }
+        send(prompt: prompt)
+    }
+
+    /// Drops the last question and everything after it; returns the question.
+    func removeLastExchange() -> String? {
+        guard let index = messages.lastIndex(where: { $0.role == .user }) else { return nil }
+        stopStreaming()
+        let prompt = messages[index].content
+        messages.removeSubrange(index...)
+        return prompt
+    }
+
+    /// Reads the clipboard only when the user asks for it. Returns false when it holds no text.
+    @discardableResult
+    func summarizeClipboard() -> Bool {
+        let text = Self.pasteboard.string(forType: .string)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !text.isEmpty else { return false }
+        attachedText = text
+        send(prompt: QuickActionPreset.summarize.autoPrompt ?? "")
+        return true
+    }
+
     func send(prompt: String) {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -126,6 +154,7 @@ final class ChatSessionStore: ObservableObject {
             role: .assistant,
             content: "",
             modelLabel: modelBadge,
+            ccxProfile: model.provider == .claudeCCX ? ccxProfile : nil,
             isStreaming: true
         )
 
