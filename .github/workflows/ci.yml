@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-check:
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Swift version
+        run: swift --version
+
+      - name: Build (debug, strict concurrency warnings)
+        run: swift build -c debug -Xswiftc -warn-concurrency
+
+      - name: Run self-checks
+        run: .build/debug/CursorAI --snapshots /tmp/cursorai-snapshots checks
+
+      - name: Build (release)
+        run: swift build -c release

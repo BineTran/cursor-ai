@@ -64,9 +64,8 @@ final class OverlayCoordinator {
         }
 
         monitor.onRegionDragUpdated = { [weak self] start, current in
-            self?.dragFrames.submit(
-                (start, current), on: CoordinateBridge.screenContaining(appKitPoint: current)
-            )
+            guard let screen = CoordinateBridge.screenContaining(appKitPoint: current) else { return }
+            self?.dragFrames.submit((start, current), on: screen)
         }
 
         monitor.onRegionDragFinished = { [weak self] rect in
@@ -123,7 +122,7 @@ final class OverlayCoordinator {
             height: abs(current.y - start.y)
         )
 
-        let screen = CoordinateBridge.screenContaining(appKitPoint: current)
+        guard let screen = CoordinateBridge.screenContaining(appKitPoint: current) else { return }
         let window = overlayWindow(on: screen)
         window.updateSelection(globalRect: rect, frozen: false)
         if !window.isVisible { window.orderFrontRegardless() }
@@ -140,12 +139,13 @@ final class OverlayCoordinator {
     private func handleRegionDragFinished(rect: NSRect) {
         dragFrames.stop()
         frozenRegionRect = rect
-        let screen = CoordinateBridge.screenContaining(appKitPoint: NSPoint(x: rect.midX, y: rect.midY))
-        if selectionWindow == nil {
-            selectionWindow = SelectionOverlayWindow(screen: screen)
+        guard let screen = CoordinateBridge.screenContaining(appKitPoint: NSPoint(x: rect.midX, y: rect.midY)) else {
+            dismissSelectionOverlay()
+            return
         }
-        selectionWindow?.updateSelection(globalRect: rect, frozen: true)
-        selectionWindow?.orderFrontRegardless()
+        let window = overlayWindow(on: screen)
+        window.updateSelection(globalRect: rect, frozen: true)
+        window.orderFrontRegardless()
 
         let anchor = NSPoint(x: rect.maxX, y: rect.minY)
         currentPillAnchor = anchor
@@ -179,7 +179,7 @@ final class OverlayCoordinator {
         dismissSelectionOverlay()
 
         let mousePt = NSEvent.mouseLocation
-        let screen = CoordinateBridge.screenContaining(appKitPoint: mousePt)
+        guard let screen = CoordinateBridge.screenContaining(appKitPoint: mousePt) else { return }
         let win = SelectionOverlayWindow(screen: screen)
         win.onInteractiveFinished = { [weak self] rect in
             self?.handleRegionDragFinished(rect: rect)
@@ -226,7 +226,7 @@ final class OverlayCoordinator {
             let pb = NSPasteboard.general
             pb.clearContents()
             pb.writeObjects([shot.image])
-            self?.showToast("Đã copy ảnh vào clipboard")
+            self?.showToast("Image copied to clipboard")
         }
     }
 
@@ -243,9 +243,9 @@ final class OverlayCoordinator {
             let desktop = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop")
             do {
                 try png.data.write(to: desktop.appendingPathComponent(fileName))
-                self.showToast("Đã lưu ảnh ra Desktop")
+                self.showToast("Image saved to Desktop")
             } catch {
-                self.showToast("Không lưu được ảnh. \(error.localizedDescription)", kind: .warning)
+                self.showToast("Couldn't save image. \(error.localizedDescription)", kind: .warning)
             }
         }
     }
@@ -258,7 +258,7 @@ final class OverlayCoordinator {
         let panel = FloatingPillPanel(rootView: view)
         let size = panel.contentView?.fittingSize ?? NSSize(width: 300, height: 34)
 
-        let screen = CoordinateBridge.screenContaining(appKitPoint: anchor)
+        guard let screen = CoordinateBridge.screenContaining(appKitPoint: anchor) else { return }
         let visible = screen.visibleFrame
 
         // The panel is exactly as big as the visible bar, so these gaps are what the user sees
@@ -331,7 +331,7 @@ final class OverlayCoordinator {
         guard let panel = chatPanel else { return }
 
         let size = panel.frame.size
-        let screen = CoordinateBridge.screenContaining(appKitPoint: point)
+        guard let screen = CoordinateBridge.screenContaining(appKitPoint: point) else { return }
         let visible = screen.visibleFrame
 
         var x = point.x - size.width / 2
@@ -359,7 +359,8 @@ final class OverlayCoordinator {
 
         let panel = FloatingPillPanel(rootView: ToastView(message: message, kind: kind))
         let size = panel.contentView?.fittingSize ?? NSSize(width: 280, height: 34)
-        let visible = CoordinateBridge.screenContaining(appKitPoint: NSEvent.mouseLocation).visibleFrame
+        guard let screen = CoordinateBridge.screenContaining(appKitPoint: NSEvent.mouseLocation) else { return }
+        let visible = screen.visibleFrame
         let origin = NSPoint(
             x: visible.midX - size.width / 2,
             y: visible.maxY - size.height - 24
@@ -387,8 +388,8 @@ final class OverlayCoordinator {
         PermissionService.shared.refresh()
         showToast(
             PermissionService.shared.screenRecordingGranted
-                ? "Không chụp được ảnh. Hãy thử lại."
-                : "Chưa có quyền Ghi màn hình",
+                ? "Couldn't capture screen. Try again."
+                : "Screen Recording permission required",
             kind: .warning
         )
     }

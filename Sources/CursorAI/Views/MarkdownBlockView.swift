@@ -323,8 +323,8 @@ struct CopyButton: View {
 
     var body: some View {
         Button {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
+            ChatSessionStore.pasteboard.clearContents()
+            ChatSessionStore.pasteboard.setString(text, forType: .string)
             copied = true
             resetTask?.cancel()
             resetTask = Task {
@@ -333,11 +333,11 @@ struct CopyButton: View {
             }
         } label: {
             ZStack(alignment: .trailing) {
-                Text("Đã copy").opacity(copied ? 1 : 0)
+                Text("Copied").opacity(copied ? 1 : 0)
                 Text("Copy").opacity(copied ? 0 : 1)
             }
         }
         .buttonStyle(QuietTextButtonStyle())
-        .accessibilityLabel(copied ? "Đã copy" : "Copy")
+        .accessibilityLabel(copied ? "Copied" : "Copy")
     }
 }

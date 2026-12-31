@@ -27,11 +27,11 @@ struct FloatingPillView: View {
                 action(QuickActionPreset.ask.label, strong: true, perform: onScreenshotAskAI)
                 divider
                 action("Copy", perform: onScreenshotCopy)
-                action("Lưu ảnh", perform: onScreenshotSave)
+                action("Save", perform: onScreenshotSave)
             }
 
             divider
-            IconButton(symbol: "xmark", label: "Đóng (Esc)", side: 24, action: onDismiss)
+            IconButton(symbol: "xmark", label: "Close (Esc)", side: 24, action: onDismiss)
         }
         .padding(Theme.Space.xs)
         .fixedSize()

@@ -152,12 +152,12 @@ final class AIDiscoveryService: ObservableObject {
 
     func refreshCCXToken(profileName: String) async -> (success: Bool, message: String) {
         guard let ccxPath = CLIEnvironment.resolveBinary("ccx") else {
-            return (false, "Không tìm thấy binary `ccx`.")
+            return (false, "Couldn't find the `ccx` binary.")
         }
         let result = await runCapture(executable: ccxPath, arguments: ["refresh", profileName], timeout: 25)
         await refreshAll(forceCCXRefresh: true)
         if result.exitCode == 0 {
-            return (true, "Đã làm mới token cho profile \(profileName).")
+            return (true, "Refreshed token for profile \(profileName).")
         } else {
             let msg = result.stderr.isEmpty ? result.stdout : result.stderr
             return (false, msg.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -170,18 +170,13 @@ final class AIDiscoveryService: ObservableObject {
         let cacheURL = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".ccx/usage-cache.json")
         guard let data = try? Data(contentsOf: cacheURL),
-              let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+              let payload = try? JSONDecoder().decode(CCXUsagePayload.self, from: data) else {
             return
         }
-        // Cache format may vary; if full payload matches, load right away
-        if let payload = try? JSONDecoder().decode(CCXUsagePayload.self, from: data) {
-            self.ccxProfiles = payload.profiles
-            if let def = payload.default {
-                self.defaultCCXProfileName = def
-            }
-            return
+        self.ccxProfiles = payload.profiles
+        if let def = payload.default {
+            self.defaultCCXProfileName = def
         }
-        _ = raw
     }
 
     // MARK: - Provider Discovery
@@ -193,7 +188,7 @@ final class AIDiscoveryService: ObservableObject {
                 provider: .claudeCCX,
                 modelID: "sonnet",
                 displayName: "Claude Sonnet",
-                subtitle: "Cân bằng tốc độ & chất lượng",
+                subtitle: "Balanced speed & quality",
                 supportsImages: true
             ),
             AIModelOption(
@@ -201,7 +196,7 @@ final class AIDiscoveryService: ObservableObject {
                 provider: .claudeCCX,
                 modelID: "opus",
                 displayName: "Claude Opus",
-                subtitle: "Suy luận chuyên sâu nhất",
+                subtitle: "Deepest reasoning",
                 supportsImages: true
             ),
             AIModelOption(
@@ -209,7 +204,7 @@ final class AIDiscoveryService: ObservableObject {
                 provider: .claudeCCX,
                 modelID: "haiku",
                 displayName: "Claude Haiku",
-                subtitle: "Siêu nhanh (~1 giây)",
+                subtitle: "Fastest (~1 sec)",
                 supportsImages: true
             )
         ]
@@ -231,11 +226,11 @@ final class AIDiscoveryService: ObservableObject {
                 let detail: String
                 if healthyCount > 0 {
                     let defName = payload.default ?? payload.profiles.first(where: \.isHealthy)?.name ?? "main"
-                    detail = "\(healthyCount)/\(payload.profiles.count) tài khoản sẵn sàng (mặc định: \(defName))"
+                    detail = "\(healthyCount)/\(payload.profiles.count) accounts ready (default: \(defName))"
                 } else if !payload.profiles.isEmpty {
-                    detail = "Có \(payload.profiles.count) profile nhưng token cần làm mới"
+                    detail = "\(payload.profiles.count) profile(s) need token refresh"
                 } else {
-                    detail = "Chưa có profile nào — chạy `ccx add <name>`"
+                    detail = "No profiles yet — run `ccx add <name>`"
                 }
                 let status = ProviderStatus(
                     provider: .claudeCCX,
@@ -254,7 +249,7 @@ final class AIDiscoveryService: ObservableObject {
                 isInstalled: true,
                 isAuthenticated: true,
                 binaryPath: claudePath,
-                detail: "Dùng trực tiếp Claude Code CLI (không có ccx)"
+                detail: "Using Claude Code CLI directly (no ccx)"
             )
             return ([], nil, status)
         }
@@ -264,7 +259,7 @@ final class AIDiscoveryService: ObservableObject {
             isInstalled: false,
             isAuthenticated: false,
             binaryPath: nil,
-            detail: "Chưa cài `ccx` hoặc `claude` CLI"
+            detail: "`ccx` or `claude` CLI not installed"
         )
         return ([], nil, status)
     }
@@ -301,7 +296,7 @@ final class AIDiscoveryService: ObservableObject {
                     provider: .codex,
                     modelID: "",
                     displayName: "Codex Default",
-                    subtitle: "Model mặc định từ ~/.codex",
+                    subtitle: "Default model from ~/.codex",
                     supportsImages: true
                 )
             ]
@@ -313,14 +308,15 @@ final class AIDiscoveryService: ObservableObject {
                 isInstalled: false,
                 isAuthenticated: false,
                 binaryPath: nil,
-                detail: "Chưa cài `codex` CLI"
+                detail: "`codex` CLI not installed"
             ))
         }
 
         let res = await runCapture(executable: codexPath, arguments: ["login", "status"], timeout: 6)
         let combined = (res.stdout + " " + res.stderr).trimmingCharacters(in: .whitespacesAndNewlines)
         let loggedIn = res.exitCode == 0 && combined.lowercased().contains("logged in")
-        let detail = loggedIn ? "\(combined) · \(models.count) model" : "Chưa đăng nhập — chạy `codex login`"
+        let modelCount = models.count == 1 ? "1 model" : "\(models.count) models"
+        let detail = loggedIn ? "\(combined) · \(modelCount)" : "Not signed in — run `codex login`"
 
         return (models, ProviderStatus(
             provider: .codex,
@@ -339,7 +335,7 @@ final class AIDiscoveryService: ObservableObject {
                 provider: .gemini,
                 modelID: "gemini-2.5-flash",
                 displayName: "Gemini 2.5 Flash",
-                subtitle: "Nhanh, hỗ trợ multimodal",
+                subtitle: "Fast, multimodal",
                 supportsImages: true
             ),
             AIModelOption(
@@ -347,7 +343,7 @@ final class AIDiscoveryService: ObservableObject {
                 provider: .gemini,
                 modelID: "gemini-2.5-pro",
                 displayName: "Gemini 2.5 Pro",
-                subtitle: "Mạnh cho phân tích & code",
+                subtitle: "Strong for analysis & code",
                 supportsImages: true
             )
         ]
@@ -358,7 +354,7 @@ final class AIDiscoveryService: ObservableObject {
                 isInstalled: false,
                 isAuthenticated: false,
                 binaryPath: nil,
-                detail: "Chưa cài `gemini` CLI"
+                detail: "`gemini` CLI not installed"
             ))
         }
 
@@ -379,8 +375,8 @@ final class AIDiscoveryService: ObservableObject {
 
         let isAuth = hasEnvAuth || hasSelectedAuth
         let detail = isAuth
-            ? "Đã cấu hình xác thực Gemini CLI"
-            : "Cần chọn auth trong Gemini CLI (chạy `gemini` 1 lần để đăng nhập)"
+            ? "Gemini CLI auth configured"
+            : "Sign in to Gemini CLI (run `gemini` once)"
 
         return (models, ProviderStatus(
             provider: .gemini,
@@ -422,13 +418,32 @@ final class AIDiscoveryService: ObservableObject {
                 }
                 timer.resume()
 
-                let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-                let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+                // Drain stdout and stderr concurrently to avoid pipe-buffer deadlocks
+                final class PipeBox: @unchecked Sendable {
+                    var data = Data()
+                }
+                let outBox = PipeBox()
+                let errBox = PipeBox()
+                let group = DispatchGroup()
+
+                group.enter()
+                DispatchQueue.global(qos: .utility).async {
+                    outBox.data = outPipe.fileHandleForReading.readDataToEndOfFile()
+                    group.leave()
+                }
+
+                group.enter()
+                DispatchQueue.global(qos: .utility).async {
+                    errBox.data = errPipe.fileHandleForReading.readDataToEndOfFile()
+                    group.leave()
+                }
+
+                group.wait()
                 process.waitUntilExit()
                 timer.cancel()
 
-                let outStr = String(data: outData, encoding: .utf8) ?? ""
-                let errStr = String(data: errData, encoding: .utf8) ?? ""
+                let outStr = String(data: outBox.data, encoding: .utf8) ?? ""
+                let errStr = String(data: errBox.data, encoding: .utf8) ?? ""
                 continuation.resume(returning: (process.terminationStatus, outStr, errStr))
             }
         }

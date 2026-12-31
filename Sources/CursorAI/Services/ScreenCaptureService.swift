@@ -2,7 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import ImageIO
-import ScreenCaptureKit
+@preconcurrency import ScreenCaptureKit
 import UniformTypeIdentifiers
 
 enum CoordinateBridge {
@@ -30,8 +30,8 @@ enum CoordinateBridge {
         )
     }
 
-    static func screenContaining(appKitPoint: NSPoint) -> NSScreen {
-        NSScreen.screens.first(where: { $0.frame.contains(appKitPoint) }) ?? NSScreen.main ?? NSScreen.screens[0]
+    static func screenContaining(appKitPoint: NSPoint) -> NSScreen? {
+        NSScreen.screens.first(where: { $0.frame.contains(appKitPoint) }) ?? NSScreen.main ?? NSScreen.screens.first
     }
 }
 

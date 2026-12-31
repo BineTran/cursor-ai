@@ -18,6 +18,9 @@ enum Theme {
         static let l: CGFloat = 16
     }
 
+    /// Side of a standard icon button; icons in a column share this slot so their centers line up.
+    static let controlSide: CGFloat = 26
+
     enum Typo {
         static let heading = Font.system(size: 15, weight: .semibold)
         static let body = Font.system(size: 13)
@@ -97,7 +100,7 @@ private struct QuietButtonBody<Label: View>: View {
 /// Square icon-only button. Always pair with `.help` and `.accessibilityLabel`.
 struct IconButtonStyle: ButtonStyle {
     var isOn = false
-    var side: CGFloat = 26
+    var side: CGFloat = Theme.controlSide
 
     func makeBody(configuration: Configuration) -> some View {
         QuietButtonBody(
@@ -155,7 +158,7 @@ struct IconButton: View {
     let symbol: String
     let label: String
     var isOn = false
-    var side: CGFloat = 26
+    var side: CGFloat = Theme.controlSide
     let action: () -> Void
 
     var body: some View {

@@ -245,7 +245,7 @@ private final class SelectionCanvasView: NSView {
         outerBorder.borderColor = NSColor.black.withAlphaComponent(0.45).cgColor
         innerBorder.borderWidth = 1
         innerBorder.borderColor = NSColor.white.cgColor
-        hint.setText("Kéo để chọn vùng cần chụp. Nhấn Esc để hủy.", padding: NSSize(width: 14, height: 7), scale: 2)
+        hint.setText("Drag to select a region. Press Esc to cancel.", padding: NSSize(width: 14, height: 7), scale: 2)
         for item in scrims + [outerBorder, innerBorder, badge, hint] {
             layer?.addSublayer(item)
         }

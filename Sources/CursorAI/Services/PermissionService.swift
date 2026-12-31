@@ -1,5 +1,5 @@
 import AppKit
-import ApplicationServices
+@preconcurrency import ApplicationServices
 import Combine
 import CoreGraphics
 
@@ -31,7 +31,7 @@ final class PermissionService: ObservableObject {
         }
     }
 
-    func startPolling(onAccessibilityBecameGranted: @escaping @MainActor () -> Void) {
+    func startPolling(onAccessibilityBecameGranted: @escaping @MainActor @Sendable () -> Void) {
         pollTimer?.invalidate()
         var wasAX = accessibilityGranted
         pollTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in

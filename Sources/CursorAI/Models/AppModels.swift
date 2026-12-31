@@ -62,11 +62,11 @@ struct CCXProfile: Identifiable, Codable, Hashable {
 
     /// Short status used by the chat header, the model menu and the menu bar.
     var statusText: String {
-        guard isHealthy else { return "Cần làm mới" }
+        guard isHealthy else { return "Needs refresh" }
         if let pct = fiveHour?.pct {
             return "5h \(pct)%"
         }
-        return "Sẵn sàng"
+        return "Ready"
     }
 }
 
@@ -88,31 +88,6 @@ struct ProviderStatus: Identifiable {
 }
 
 // MARK: - Chat Models
-
-struct ChatAttachment: Identifiable, Equatable {
-    let id = UUID()
-    enum Kind: Equatable {
-        case text(String)
-        case image(data: Data, size: CGSize)
-    }
-
-    let kind: Kind
-
-    var previewText: String? {
-        if case .text(let s) = kind { return s }
-        return nil
-    }
-
-    var imageData: Data? {
-        if case .image(let data, _) = kind { return data }
-        return nil
-    }
-
-    var imageSize: CGSize? {
-        if case .image(_, let size) = kind { return size }
-        return nil
-    }
-}
 
 /// A picture in the chat. The preview is made once, so redrawing the chat never decodes the PNG again.
 struct ChatImage: Identifiable, Equatable {
@@ -190,21 +165,21 @@ enum QuickActionPreset: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .ask: return "Hỏi AI"
-        case .translate: return "Dịch"
-        case .explain: return "Giải thích"
-        case .summarize: return "Tóm tắt"
-        case .polish: return "Cải thiện"
+        case .ask: return "Ask AI"
+        case .translate: return "Translate"
+        case .explain: return "Explain"
+        case .summarize: return "Summarize"
+        case .polish: return "Polish"
         }
     }
 
     var autoPrompt: String? {
         switch self {
         case .ask: return nil
-        case .translate: return "Dịch đoạn nội dung trên sang tiếng Việt một cách tự nhiên, giữ nguyên các thuật ngữ chuyên ngành nếu phù hợp."
-        case .explain: return "Giải thích ngắn gọn, dễ hiểu nội dung trên bằng tiếng Việt."
-        case .summarize: return "Tóm tắt các ý chính của nội dung trên bằng gạch đầu dòng ngắn gọn."
-        case .polish: return "Chỉnh sửa lại đoạn văn trên cho rõ ràng, tự nhiên và chuyên nghiệp hơn."
+        case .translate: return "Translate the text above into natural English, preserving technical terms where appropriate."
+        case .explain: return "Explain the text above concisely and clearly."
+        case .summarize: return "Summarize the key points of the text above in concise bullet points."
+        case .polish: return "Rewrite the text above to be clearer, more natural, and more polished."
         }
     }
 }
@@ -220,7 +195,7 @@ enum RightDragModifier: String, CaseIterable, Codable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .none: return "Không cần"
+        case .none: return "None"
         case .option: return "⌥ Option"
         case .command: return "⌘ Command"
         case .shift: return "⇧ Shift"
