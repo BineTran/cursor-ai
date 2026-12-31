@@ -4,16 +4,18 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_CONFIG="release"
 MAKE_DMG=false
+UNIVERSAL=false
 
 for arg in "$@"; do
   case "$arg" in
     debug|release) BUILD_CONFIG="$arg" ;;
     --dmg) MAKE_DMG=true ;;
+    --universal) UNIVERSAL=true ;;
   esac
 done
 
 APP_NAME="CursorAI"
-APP_VERSION="1.0.0"
+APP_VERSION="${APP_VERSION:-1.0.0}"
 APP_BUNDLE="$ROOT_DIR/dist/$APP_NAME.app"
 ICON_PATH="$ROOT_DIR/Resources/AppIcon.icns"
 
@@ -25,11 +27,20 @@ if [[ ! -f "$ICON_PATH" ]]; then
   iconutil -c icns "$ROOT_DIR/Resources/AppIcon.iconset" -o "$ICON_PATH"
 fi
 
-echo "🔨 Building $APP_NAME ($BUILD_CONFIG)..."
 cd "$ROOT_DIR"
-swift build -c "$BUILD_CONFIG"
-
-BIN_PATH="$(swift build -c "$BUILD_CONFIG" --show-bin-path)/$APP_NAME"
+if [[ "$UNIVERSAL" == true ]]; then
+  echo "🔨 Building $APP_NAME ($BUILD_CONFIG, universal arm64 + x86_64)..."
+  swift build -c "$BUILD_CONFIG" --arch arm64
+  swift build -c "$BUILD_CONFIG" --arch x86_64
+  ARM_BIN="$(swift build -c "$BUILD_CONFIG" --arch arm64 --show-bin-path)/$APP_NAME"
+  X64_BIN="$(swift build -c "$BUILD_CONFIG" --arch x86_64 --show-bin-path)/$APP_NAME"
+  BIN_PATH="$ROOT_DIR/dist/$APP_NAME-universal"
+  lipo -create "$ARM_BIN" "$X64_BIN" -output "$BIN_PATH"
+else
+  echo "🔨 Building $APP_NAME ($BUILD_CONFIG)..."
+  swift build -c "$BUILD_CONFIG"
+  BIN_PATH="$(swift build -c "$BUILD_CONFIG" --show-bin-path)/$APP_NAME"
+fi
 if [[ ! -f "$BIN_PATH" ]]; then
   echo "❌ Binary not found at $BIN_PATH"
   exit 1
@@ -40,6 +51,9 @@ rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 
 cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
+if [[ "$UNIVERSAL" == true ]]; then
+  rm -f "$BIN_PATH"
+fi
 chmod +x "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 if [[ "$BUILD_CONFIG" == "release" ]]; then
   strip -x "$APP_BUNDLE/Contents/MacOS/$APP_NAME" 2>/dev/null || true

@@ -6,13 +6,14 @@
 
 **Highlight text or right-drag any screen region on macOS to chat with your local AI CLIs — without leaving your app.**
 
+[![Download](https://img.shields.io/github/v/release/BineTran/cursor-ai?style=flat-square&label=Download&color=2da44e)](https://github.com/BineTran/cursor-ai/releases/latest)
 [![macOS 15+](https://img.shields.io/badge/macOS-15%2B-007aff?style=flat-square&logo=apple&logoColor=white)](#requirements)
-[![Swift 6](https://img.shields.io/badge/Swift-6.0-f05138?style=flat-square&logo=swift&logoColor=white)](#quick-start)
+[![Swift 6](https://img.shields.io/badge/Swift-6.0-f05138?style=flat-square&logo=swift&logoColor=white)](#install)
 [![CI](https://img.shields.io/github/actions/workflow/status/BineTran/cursor-ai/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/BineTran/cursor-ai/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-8250df?style=flat-square)](LICENSE)
 [![Live UI Preview](https://img.shields.io/badge/Live%20UI-Interactive%20Preview-0f766e?style=flat-square)](https://binetran.github.io/cursor-ai/)
 
-[Live UI Preview](https://binetran.github.io/cursor-ai/) · [Demos](#see-it-in-action) · [Supported CLIs](#supported-local-ai-clis) · [Quick Start](#quick-start) · [Shortcuts](#keyboard-shortcuts) · [Privacy](#privacy--permissions)
+[Download `.dmg`](https://github.com/BineTran/cursor-ai/releases/latest) · [Live UI Preview](https://binetran.github.io/cursor-ai/) · [Demos](#see-it-in-action) · [Supported CLIs](#supported-local-ai-clis) · [Install](#install) · [Shortcuts](#keyboard-shortcuts) · [Privacy](#privacy--permissions)
 
 <br />
 
@@ -98,7 +99,19 @@ CursorAI works out of the box as long as **at least one** of these CLIs is insta
 
 ---
 
-## Quick Start
+## Install
+
+### Option 1: Download Prebuilt `.dmg` (Recommended)
+
+1. Download the latest Universal `.dmg` (Apple Silicon & Intel) from **[GitHub Releases](https://github.com/BineTran/cursor-ai/releases/latest)**.
+2. Open the `.dmg` and drag **CursorAI.app** into **Applications**.
+3. Since this open-source build is not notarized with an Apple Developer ID, clear the macOS quarantine attribute once before first launch:
+   ```bash
+   xattr -cr /Applications/CursorAI.app
+   ```
+4. Launch **CursorAI** and grant **Accessibility** and **Screen Recording** in **System Settings → Privacy & Security**.
+
+### Option 2: Build from Source
 
 ```bash
 # 1. (Recommended, once per Mac) Create a local signing certificate so macOS keeps permissions across rebuilds
@@ -108,10 +121,10 @@ CursorAI works out of the box as long as **at least one** of these CLIs is insta
 ./scripts/run.sh
 ```
 
-To package a distributable DMG:
+To package a Universal DMG (`arm64` + `x86_64`):
 
 ```bash
-./scripts/build-app.sh release --dmg
+./scripts/build-app.sh release --universal --dmg
 ```
 
 ---
