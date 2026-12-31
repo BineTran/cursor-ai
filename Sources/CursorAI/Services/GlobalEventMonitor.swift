@@ -1,7 +1,7 @@
 import AppKit
 import ApplicationServices
 import Carbon
-import CoreGraphics
+@preconcurrency import CoreGraphics
 import Foundation
 
 @MainActor

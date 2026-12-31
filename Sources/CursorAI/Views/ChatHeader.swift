@@ -14,15 +14,15 @@ struct ChatHeader: View {
             Spacer(minLength: Theme.Space.xs)
             IconButton(
                 symbol: session.isPinned ? "pin.fill" : "pin",
-                label: session.isPinned ? "Bỏ ghim khung chat" : "Ghim khung chat",
+                label: session.isPinned ? "Unpin chat" : "Pin chat",
                 isOn: session.isPinned
             ) {
                 session.isPinned.toggle()
             }
-            IconButton(symbol: "square.and.pencil", label: "Chat mới") {
+            IconButton(symbol: "square.and.pencil", label: "New chat") {
                 session.resetEmpty()
             }
-            IconButton(symbol: "xmark", label: "Đóng", action: onClose)
+            IconButton(symbol: "xmark", label: "Close", action: onClose)
         }
         .padding(Theme.Space.s)
     }
@@ -46,7 +46,7 @@ struct ChatHeader: View {
             .labelsHidden()
 
             if !discovery.ccxProfiles.isEmpty {
-                Picker("Tài khoản Claude", selection: accountSelection) {
+                Picker("Claude Accounts", selection: accountSelection) {
                     ForEach(discovery.ccxProfiles) { profile in
                         Text("\(profile.name) · \(profile.statusText)").tag(profile.name)
                     }
@@ -55,11 +55,11 @@ struct ChatHeader: View {
             }
 
             Divider()
-            Button("Làm mới quota") {
+            Button("Refresh Quota") {
                 Task { await discovery.refreshAll(forceCCXRefresh: true) }
             }
             .disabled(discovery.isRefreshing)
-            Button("Cài đặt…", action: onOpenSettings)
+            Button("Settings…", action: onOpenSettings)
         } label: {
             // Drop the account text rather than clip it when the window is narrow
             ViewThatFits(in: .horizontal) {
@@ -75,7 +75,7 @@ struct ChatHeader: View {
         .menuStyle(.button)
         .menuIndicator(.hidden)
         .buttonStyle(QuietTextButtonStyle())
-        .help("Đổi model hoặc tài khoản")
+        .help("Switch model or account")
         .accessibilityLabel("Model: \(model.displayName)")
     }
 
@@ -106,8 +106,8 @@ struct ChatHeader: View {
 
     private func problem(_ provider: AIProviderKind) -> String? {
         guard let status = discovery.status(for: provider) else { return nil }
-        if !status.isInstalled { return "Chưa cài" }
-        return status.isAuthenticated ? nil : "Chưa đăng nhập"
+        if !status.isInstalled { return "Not installed" }
+        return status.isAuthenticated ? nil : "Not signed in"
     }
 
     @ViewBuilder

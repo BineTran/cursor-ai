@@ -38,7 +38,7 @@ final class ActiveAIRun: @unchecked Sendable {
     }
 }
 
-struct AIRunRequest {
+struct AIRunRequest: @unchecked Sendable {
     let model: AIModelOption
     let ccxProfile: String?
     let systemPrompt: String
@@ -48,15 +48,25 @@ struct AIRunRequest {
     let imageData: Data?
 }
 
-final class AIRunnerService {
+/// Mutable streaming buffers confined strictly to a serial `parseQueue` per subprocess run.
+private final class StreamParseState: @unchecked Sendable {
+    var accumulated = ""
+    var lastResultText = ""
+    var errorMessage: String?
+    var outBuffer = Data()
+    var stderrBuffer = Data()
+    var plainLines: [String] = []
+}
+
+final class AIRunnerService: Sendable {
     static let shared = AIRunnerService()
     private init() {}
 
     func stream(
         request: AIRunRequest,
-        onDelta: @escaping @MainActor (String) -> Void,
-        onComplete: @escaping @MainActor (String) -> Void,
-        onError: @escaping @MainActor (String) -> Void
+        onDelta: @escaping @MainActor @Sendable (String) -> Void,
+        onComplete: @escaping @MainActor @Sendable (String) -> Void,
+        onError: @escaping @MainActor @Sendable (String) -> Void
     ) -> ActiveAIRun {
         let handle = ActiveAIRun()
 
@@ -84,13 +94,13 @@ final class AIRunnerService {
         }
 
         if let ctx = request.contextText?.trimmingCharacters(in: .whitespacesAndNewlines), !ctx.isEmpty {
-            sections.append("[Đoạn nội dung người dùng đã bôi đen]\n\"\"\"\n\(ctx)\n\"\"\"")
+            sections.append("[Selected Text]\n\"\"\"\n\(ctx)\n\"\"\"")
         }
 
         // Include prior turns so user can chat multi-turn & even switch models mid-chat
         let priorMessages = request.history.filter { !$0.isError && !$0.content.isEmpty }
         if !priorMessages.isEmpty {
-            var transcript = "[Lịch sử hội thoại trước đó]\n"
+            var transcript = "[Conversation History]\n"
             for msg in priorMessages.suffix(12) {
                 let roleTag = msg.role == .user ? "User" : "Assistant"
                 transcript += "\(roleTag): \(msg.content)\n\n"
@@ -98,7 +108,7 @@ final class AIRunnerService {
             sections.append(transcript.trimmingCharacters(in: .whitespacesAndNewlines))
         }
 
-        sections.append("[Yêu cầu hiện tại]\n\(request.userPrompt)")
+        sections.append("[Current Request]\n\(request.userPrompt)")
         return sections.joined(separator: "\n\n")
     }
 
@@ -107,9 +117,9 @@ final class AIRunnerService {
     private func runClaude(
         request: AIRunRequest,
         handle: ActiveAIRun,
-        onDelta: @escaping @MainActor (String) -> Void,
-        onComplete: @escaping @MainActor (String) -> Void,
-        onError: @escaping @MainActor (String) -> Void
+        onDelta: @escaping @MainActor @Sendable (String) -> Void,
+        onComplete: @escaping @MainActor @Sendable (String) -> Void,
+        onError: @escaping @MainActor @Sendable (String) -> Void
     ) {
         let ccxPath = CLIEnvironment.resolveBinary("ccx")
         let claudePath = CLIEnvironment.resolveBinary("claude")
@@ -139,7 +149,7 @@ final class AIRunnerService {
             args = claudeFlags
         } else {
             DispatchQueue.main.async {
-                onError("Không tìm thấy `ccx` hoặc `claude` CLI trên máy. Hãy cài Claude Code CLI hoặc kiểm tra PATH.")
+                onError("Couldn't find `ccx` or `claude` CLI. Install Claude Code CLI or check your PATH.")
             }
             return
         }
@@ -172,7 +182,7 @@ final class AIRunnerService {
 
         guard let jsonData = try? JSONSerialization.data(withJSONObject: payload),
               var jsonLine = String(data: jsonData, encoding: .utf8) else {
-            DispatchQueue.main.async { onError("Không thể mã hóa dữ liệu gửi tới Claude.") }
+            DispatchQueue.main.async { onError("Couldn't encode the request for Claude.") }
             return
         }
         jsonLine.append("\n")
@@ -192,12 +202,45 @@ final class AIRunnerService {
 
         handle.attach(process: process)
 
-        var accumulated = ""
-        var lastResultText = ""
-        var apiErrorMessage: String?
-        var outBuffer = Data()
-        var stderrBuffer = Data()
+        let state = StreamParseState()
         let parseQueue = DispatchQueue(label: "com.cursorai.claude.parse")
+
+        @Sendable func handleClaudeLine(_ line: String) {
+            guard line.hasPrefix("{"),
+                  let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  let type = obj["type"] as? String else { return }
+
+            if type == "stream_event",
+               let event = obj["event"] as? [String: Any],
+               let eventType = event["type"] as? String,
+               eventType == "content_block_delta",
+               let delta = event["delta"] as? [String: Any],
+               let deltaType = delta["type"] as? String,
+               deltaType == "text_delta",
+               let text = delta["text"] as? String {
+                state.accumulated += text
+                DispatchQueue.main.async {
+                    if !handle.isCancelled {
+                        onDelta(text)
+                    }
+                }
+            } else if type == "result" {
+                let isErr = (obj["is_error"] as? Bool) ?? false
+                let resText = (obj["result"] as? String) ?? ""
+                if isErr {
+                    state.errorMessage = resText.isEmpty ? "Claude returned an unknown error." : resText
+                } else if !resText.isEmpty {
+                    state.lastResultText = resText
+                }
+            } else if type == "assistant", state.accumulated.isEmpty,
+                      let msg = obj["message"] as? [String: Any],
+                      let blocks = msg["content"] as? [[String: Any]] {
+                let joined = blocks.compactMap { $0["text"] as? String }.joined()
+                if !joined.isEmpty {
+                    state.lastResultText = joined
+                }
+            }
+        }
 
         outPipe.fileHandleForReading.readabilityHandler = { fh in
             let chunk = fh.availableData
@@ -206,46 +249,13 @@ final class AIRunnerService {
                 return
             }
             parseQueue.async {
-                outBuffer.append(chunk)
-                while let nlIndex = outBuffer.firstIndex(of: 0x0A) {
-                    let lineData = outBuffer.subdata(in: 0..<nlIndex)
-                    outBuffer.removeSubrange(0...nlIndex)
-                    guard !lineData.isEmpty,
-                          let line = String(data: lineData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-                          line.hasPrefix("{") else { continue }
-
-                    guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
-                          let type = obj["type"] as? String else { continue }
-
-                    if type == "stream_event",
-                       let event = obj["event"] as? [String: Any],
-                       let eventType = event["type"] as? String,
-                       eventType == "content_block_delta",
-                       let delta = event["delta"] as? [String: Any],
-                       let deltaType = delta["type"] as? String,
-                       deltaType == "text_delta",
-                       let text = delta["text"] as? String {
-                        accumulated += text
-                        DispatchQueue.main.async {
-                            if !handle.isCancelled {
-                                onDelta(text)
-                            }
-                        }
-                    } else if type == "result" {
-                        let isErr = (obj["is_error"] as? Bool) ?? false
-                        let resText = (obj["result"] as? String) ?? ""
-                        if isErr {
-                            apiErrorMessage = resText.isEmpty ? "Claude trả về lỗi không xác định." : resText
-                        } else if !resText.isEmpty {
-                            lastResultText = resText
-                        }
-                    } else if type == "assistant", accumulated.isEmpty,
-                              let msg = obj["message"] as? [String: Any],
-                              let blocks = msg["content"] as? [[String: Any]] {
-                        let joined = blocks.compactMap { $0["text"] as? String }.joined()
-                        if !joined.isEmpty {
-                            lastResultText = joined
-                        }
+                state.outBuffer.append(chunk)
+                while let nlIndex = state.outBuffer.firstIndex(of: 0x0A) {
+                    let lineData = state.outBuffer.subdata(in: 0..<nlIndex)
+                    state.outBuffer.removeSubrange(0...nlIndex)
+                    if !lineData.isEmpty,
+                       let line = String(data: lineData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) {
+                        handleClaudeLine(line)
                     }
                 }
             }
@@ -258,19 +268,19 @@ final class AIRunnerService {
                 return
             }
             parseQueue.async {
-                stderrBuffer.append(chunk)
+                state.stderrBuffer.append(chunk)
             }
         }
 
         do {
             try process.run()
             if let inputBytes = jsonLine.data(using: .utf8) {
-                inPipe.fileHandleForWriting.write(inputBytes)
+                try? inPipe.fileHandleForWriting.write(contentsOf: inputBytes)
             }
             try? inPipe.fileHandleForWriting.close()
         } catch {
             DispatchQueue.main.async {
-                onError("Không thể khởi chạy Claude CLI: \(error.localizedDescription)")
+                onError("Couldn't start Claude CLI: \(error.localizedDescription)")
             }
             return
         }
@@ -283,47 +293,38 @@ final class AIRunnerService {
         let remainingOut = outPipe.fileHandleForReading.readDataToEndOfFile()
         let remainingErr = errPipe.fileHandleForReading.readDataToEndOfFile()
 
-        parseQueue.sync {
+        let snapshot: (accumulated: String, finalText: String, apiError: String?, stderr: String) = parseQueue.sync {
             if !remainingOut.isEmpty {
-                outBuffer.append(remainingOut)
-                if let str = String(data: outBuffer, encoding: .utf8) {
-                    for rawLine in str.split(separator: "\n") {
-                        let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard line.hasPrefix("{"),
-                              let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
-                              let type = obj["type"] as? String else { continue }
-                        if type == "result" {
-                            if (obj["is_error"] as? Bool) == true {
-                                apiErrorMessage = (obj["result"] as? String) ?? apiErrorMessage
-                            } else if let r = obj["result"] as? String, !r.isEmpty {
-                                lastResultText = r
-                            }
-                        }
-                    }
+                state.outBuffer.append(remainingOut)
+            }
+            if !state.outBuffer.isEmpty, let str = String(data: state.outBuffer, encoding: .utf8) {
+                for rawLine in str.split(separator: "\n") {
+                    handleClaudeLine(rawLine.trimmingCharacters(in: .whitespacesAndNewlines))
                 }
             }
             if !remainingErr.isEmpty {
-                stderrBuffer.append(remainingErr)
+                state.stderrBuffer.append(remainingErr)
             }
+            let finalText = state.accumulated.isEmpty ? state.lastResultText : state.accumulated
+            let stderrStr = String(data: state.stderrBuffer, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return (state.accumulated, finalText, state.errorMessage, stderrStr)
         }
 
         if handle.isCancelled { return }
 
-        let finalText = accumulated.isEmpty ? lastResultText : accumulated
-        let stderrStr = String(data: stderrBuffer, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-
+        let terminationStatus = process.terminationStatus
         DispatchQueue.main.async {
-            if let err = apiErrorMessage, !err.isEmpty {
+            if let err = snapshot.apiError, !err.isEmpty {
                 onError(err)
-            } else if !finalText.isEmpty {
-                if accumulated.isEmpty {
-                    onDelta(finalText)
+            } else if !snapshot.finalText.isEmpty {
+                if snapshot.accumulated.isEmpty {
+                    onDelta(snapshot.finalText)
                 }
-                onComplete(finalText)
-            } else if process.terminationStatus != 0 {
-                let msg = stderrStr.isEmpty
-                    ? "Claude CLI thoát với mã lỗi \(process.terminationStatus). Kiểm tra token `ccx` trong Settings."
-                    : stderrStr
+                onComplete(snapshot.finalText)
+            } else if terminationStatus != 0 {
+                let msg = snapshot.stderr.isEmpty
+                    ? "Claude CLI exited with code \(terminationStatus). Check your `ccx` token in Settings."
+                    : snapshot.stderr
                 onError(msg)
             } else {
                 onComplete("")
@@ -336,13 +337,13 @@ final class AIRunnerService {
     private func runCodex(
         request: AIRunRequest,
         handle: ActiveAIRun,
-        onDelta: @escaping @MainActor (String) -> Void,
-        onComplete: @escaping @MainActor (String) -> Void,
-        onError: @escaping @MainActor (String) -> Void
+        onDelta: @escaping @MainActor @Sendable (String) -> Void,
+        onComplete: @escaping @MainActor @Sendable (String) -> Void,
+        onError: @escaping @MainActor @Sendable (String) -> Void
     ) {
         guard let codexPath = CLIEnvironment.resolveBinary("codex") else {
             DispatchQueue.main.async {
-                onError("Không tìm thấy `codex` CLI trên máy.")
+                onError("Couldn't find `codex` CLI.")
             }
             return
         }
@@ -352,11 +353,12 @@ final class AIRunnerService {
             let url = FileManager.default.temporaryDirectory
                 .appendingPathComponent("cursorai-codex-\(UUID().uuidString).png")
             do {
-                try imgData.write(to: url)
+                try imgData.write(to: url, options: .atomic)
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
                 tempImageURL = url
             } catch {
                 DispatchQueue.main.async {
-                    onError("Không thể lưu ảnh tạm cho Codex: \(error.localizedDescription)")
+                    onError("Couldn't save temporary image for Codex: \(error.localizedDescription)")
                 }
                 return
             }
@@ -398,13 +400,10 @@ final class AIRunnerService {
 
         handle.attach(process: process)
 
-        var emittedText = ""
-        var errorMessage: String?
-        var outBuffer = Data()
-        var stderrBuffer = Data()
+        let state = StreamParseState()
         let parseQueue = DispatchQueue(label: "com.cursorai.codex.parse")
 
-        func handleJSONLine(_ line: String) {
+        @Sendable func handleJSONLine(_ line: String) {
             guard line.hasPrefix("{"),
                   let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
                   let type = obj["type"] as? String else { return }
@@ -413,16 +412,16 @@ final class AIRunnerService {
                let item = obj["item"] as? [String: Any],
                (item["type"] as? String) == "agent_message",
                let text = item["text"] as? String {
-                if text.hasPrefix(emittedText) {
-                    let delta = String(text.dropFirst(emittedText.count))
-                    emittedText = text
+                if text.hasPrefix(state.accumulated) {
+                    let delta = String(text.dropFirst(state.accumulated.count))
+                    state.accumulated = text
                     if !delta.isEmpty {
                         DispatchQueue.main.async {
                             if !handle.isCancelled { onDelta(delta) }
                         }
                     }
-                } else if emittedText.isEmpty {
-                    emittedText = text
+                } else if state.accumulated.isEmpty {
+                    state.accumulated = text
                     DispatchQueue.main.async {
                         if !handle.isCancelled { onDelta(text) }
                     }
@@ -430,9 +429,9 @@ final class AIRunnerService {
             } else if type == "turn.failed",
                       let errObj = obj["error"] as? [String: Any],
                       let msg = errObj["message"] as? String {
-                errorMessage = extractReadableCodexError(msg)
+                state.errorMessage = extractReadableCodexError(msg)
             } else if type == "error", let msg = obj["message"] as? String {
-                errorMessage = extractReadableCodexError(msg)
+                state.errorMessage = extractReadableCodexError(msg)
             }
         }
 
@@ -443,10 +442,10 @@ final class AIRunnerService {
                 return
             }
             parseQueue.async {
-                outBuffer.append(chunk)
-                while let nlIndex = outBuffer.firstIndex(of: 0x0A) {
-                    let lineData = outBuffer.subdata(in: 0..<nlIndex)
-                    outBuffer.removeSubrange(0...nlIndex)
+                state.outBuffer.append(chunk)
+                while let nlIndex = state.outBuffer.firstIndex(of: 0x0A) {
+                    let lineData = state.outBuffer.subdata(in: 0..<nlIndex)
+                    state.outBuffer.removeSubrange(0...nlIndex)
                     if let line = String(data: lineData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) {
                         handleJSONLine(line)
                     }
@@ -461,19 +460,19 @@ final class AIRunnerService {
                 return
             }
             parseQueue.async {
-                stderrBuffer.append(chunk)
+                state.stderrBuffer.append(chunk)
             }
         }
 
         do {
             try process.run()
             if let data = promptText.data(using: .utf8) {
-                inPipe.fileHandleForWriting.write(data)
+                try? inPipe.fileHandleForWriting.write(contentsOf: data)
             }
             try? inPipe.fileHandleForWriting.close()
         } catch {
             DispatchQueue.main.async {
-                onError("Không thể khởi chạy Codex CLI: \(error.localizedDescription)")
+                onError("Couldn't start Codex CLI: \(error.localizedDescription)")
             }
             return
         }
@@ -484,26 +483,28 @@ final class AIRunnerService {
 
         let remOut = outPipe.fileHandleForReading.readDataToEndOfFile()
         let remErr = errPipe.fileHandleForReading.readDataToEndOfFile()
-        parseQueue.sync {
-            if !remOut.isEmpty { outBuffer.append(remOut) }
-            if let str = String(data: outBuffer, encoding: .utf8) {
+        let snapshot: (emittedText: String, errorMessage: String?, stderr: String) = parseQueue.sync {
+            if !remOut.isEmpty { state.outBuffer.append(remOut) }
+            if let str = String(data: state.outBuffer, encoding: .utf8) {
                 for rawLine in str.split(separator: "\n") {
                     handleJSONLine(rawLine.trimmingCharacters(in: .whitespacesAndNewlines))
                 }
             }
-            if !remErr.isEmpty { stderrBuffer.append(remErr) }
+            if !remErr.isEmpty { state.stderrBuffer.append(remErr) }
+            let stderrStr = String(data: state.stderrBuffer, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return (state.accumulated, state.errorMessage, stderrStr)
         }
 
         if handle.isCancelled { return }
 
-        let stderrStr = String(data: stderrBuffer, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let terminationStatus = process.terminationStatus
         DispatchQueue.main.async {
-            if let errorMessage, emittedText.isEmpty {
+            if let errorMessage = snapshot.errorMessage, snapshot.emittedText.isEmpty {
                 onError(errorMessage)
-            } else if !emittedText.isEmpty {
-                onComplete(emittedText)
+            } else if !snapshot.emittedText.isEmpty {
+                onComplete(snapshot.emittedText)
             } else {
-                onError(stderrStr.isEmpty ? "Codex không trả về kết quả (exit \(process.terminationStatus))." : stderrStr)
+                onError(snapshot.stderr.isEmpty ? "Codex returned no output (exit \(terminationStatus))." : snapshot.stderr)
             }
         }
     }
@@ -523,13 +524,13 @@ final class AIRunnerService {
     private func runGemini(
         request: AIRunRequest,
         handle: ActiveAIRun,
-        onDelta: @escaping @MainActor (String) -> Void,
-        onComplete: @escaping @MainActor (String) -> Void,
-        onError: @escaping @MainActor (String) -> Void
+        onDelta: @escaping @MainActor @Sendable (String) -> Void,
+        onComplete: @escaping @MainActor @Sendable (String) -> Void,
+        onError: @escaping @MainActor @Sendable (String) -> Void
     ) {
         guard let geminiPath = CLIEnvironment.resolveBinary("gemini") else {
             DispatchQueue.main.async {
-                onError("Không tìm thấy `gemini` CLI trên máy.")
+                onError("Couldn't find `gemini` CLI.")
             }
             return
         }
@@ -549,7 +550,8 @@ final class AIRunnerService {
 
         if let imgData = request.imageData {
             let imgURL = workDir.appendingPathComponent("screenshot.png")
-            try? imgData.write(to: imgURL)
+            try? imgData.write(to: imgURL, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: imgURL.path)
             args.append(contentsOf: ["--include-directories", workDir.path])
             promptText = "@screenshot.png\n\n" + promptText
         }
@@ -569,13 +571,10 @@ final class AIRunnerService {
 
         handle.attach(process: process)
 
-        var accumulated = ""
-        var outBuffer = Data()
-        var stderrBuffer = Data()
-        var plainLines: [String] = []
+        let state = StreamParseState()
         let parseQueue = DispatchQueue(label: "com.cursorai.gemini.parse")
 
-        func parseGeminiLine(_ line: String) {
+        @Sendable func parseGeminiLine(_ line: String) {
             guard !line.isEmpty else { return }
             if line.hasPrefix("{"),
                let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
@@ -584,27 +583,27 @@ final class AIRunnerService {
                    let content = obj["content"] as? String {
                     let isDelta = (obj["delta"] as? Bool) ?? true
                     if isDelta {
-                        accumulated += content
+                        state.accumulated += content
                         DispatchQueue.main.async {
                             if !handle.isCancelled { onDelta(content) }
                         }
-                    } else if content.hasPrefix(accumulated) {
-                        let diff = String(content.dropFirst(accumulated.count))
-                        accumulated = content
+                    } else if content.hasPrefix(state.accumulated) {
+                        let diff = String(content.dropFirst(state.accumulated.count))
+                        state.accumulated = content
                         if !diff.isEmpty {
                             DispatchQueue.main.async {
                                 if !handle.isCancelled { onDelta(diff) }
                             }
                         }
                     }
-                } else if type == "result", let response = obj["response"] as? String, accumulated.isEmpty {
-                    accumulated = response
+                } else if type == "result", let response = obj["response"] as? String, state.accumulated.isEmpty {
+                    state.accumulated = response
                     DispatchQueue.main.async {
                         if !handle.isCancelled { onDelta(response) }
                     }
                 }
             } else {
-                plainLines.append(line)
+                state.plainLines.append(line)
             }
         }
 
@@ -615,10 +614,10 @@ final class AIRunnerService {
                 return
             }
             parseQueue.async {
-                outBuffer.append(chunk)
-                while let nlIndex = outBuffer.firstIndex(of: 0x0A) {
-                    let lineData = outBuffer.subdata(in: 0..<nlIndex)
-                    outBuffer.removeSubrange(0...nlIndex)
+                state.outBuffer.append(chunk)
+                while let nlIndex = state.outBuffer.firstIndex(of: 0x0A) {
+                    let lineData = state.outBuffer.subdata(in: 0..<nlIndex)
+                    state.outBuffer.removeSubrange(0...nlIndex)
                     if let line = String(data: lineData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) {
                         parseGeminiLine(line)
                     }
@@ -633,7 +632,7 @@ final class AIRunnerService {
                 return
             }
             parseQueue.async {
-                stderrBuffer.append(chunk)
+                state.stderrBuffer.append(chunk)
             }
         }
 
@@ -641,7 +640,7 @@ final class AIRunnerService {
             try process.run()
         } catch {
             DispatchQueue.main.async {
-                onError("Không thể khởi chạy Gemini CLI: \(error.localizedDescription)")
+                onError("Couldn't start Gemini CLI: \(error.localizedDescription)")
             }
             return
         }
@@ -652,25 +651,27 @@ final class AIRunnerService {
 
         let remOut = outPipe.fileHandleForReading.readDataToEndOfFile()
         let remErr = errPipe.fileHandleForReading.readDataToEndOfFile()
-        parseQueue.sync {
-            if !remOut.isEmpty { outBuffer.append(remOut) }
-            if let str = String(data: outBuffer, encoding: .utf8) {
+        let snapshot: (accumulated: String, plainLines: [String], stderr: String) = parseQueue.sync {
+            if !remOut.isEmpty { state.outBuffer.append(remOut) }
+            if let str = String(data: state.outBuffer, encoding: .utf8) {
                 for rawLine in str.split(separator: "\n") {
                     parseGeminiLine(rawLine.trimmingCharacters(in: .whitespacesAndNewlines))
                 }
             }
-            if !remErr.isEmpty { stderrBuffer.append(remErr) }
+            if !remErr.isEmpty { state.stderrBuffer.append(remErr) }
+            let stderrStr = String(data: state.stderrBuffer, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return (state.accumulated, state.plainLines, stderrStr)
         }
 
         if handle.isCancelled { return }
 
-        let stderrStr = String(data: stderrBuffer, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let terminationStatus = process.terminationStatus
         DispatchQueue.main.async {
-            if !accumulated.isEmpty {
-                onComplete(accumulated)
+            if !snapshot.accumulated.isEmpty {
+                onComplete(snapshot.accumulated)
             } else {
-                let errMsg = !plainLines.isEmpty ? plainLines.joined(separator: "\n") : stderrStr
-                onError(errMsg.isEmpty ? "Gemini CLI không trả về kết quả (exit \(process.terminationStatus))." : errMsg)
+                let errMsg = !snapshot.plainLines.isEmpty ? snapshot.plainLines.joined(separator: "\n") : snapshot.stderr
+                onError(errMsg.isEmpty ? "Gemini CLI returned no output (exit \(terminationStatus))." : errMsg)
             }
         }
     }

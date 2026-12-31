@@ -62,22 +62,41 @@ final class AppSettings: ObservableObject {
 
     /// Same setting in the order and spelling the user entered, without duplicates.
     var ignoredBundleIDList: [String] {
-        var seen = Set<String>()
-        return ignoredBundleIDsText
-            .split(whereSeparator: { $0 == "," || $0 == "\n" })
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+        Self.deduplicatedBundleIDs(
+            ignoredBundleIDsText
+                .split(whereSeparator: { $0 == "," || $0 == "\n" })
+                .map(String.init)
+        )
     }
 
     func addIgnoredApps(_ bundleIDs: [String]) {
-        ignoredBundleIDsText = (ignoredBundleIDList + bundleIDs).joined(separator: ", ")
-        ignoredBundleIDsText = ignoredBundleIDList.joined(separator: ", ")
+        ignoredBundleIDsText = Self.deduplicatedBundleIDs(ignoredBundleIDList + bundleIDs)
+            .joined(separator: ", ")
+    }
+
+    private static func deduplicatedBundleIDs(_ raw: [String]) -> [String] {
+        var seen = Set<String>()
+        return raw
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
     }
 
     func removeIgnoredApp(_ bundleID: String) {
         ignoredBundleIDsText = ignoredBundleIDList
             .filter { $0.lowercased() != bundleID.lowercased() }
             .joined(separator: ", ")
+    }
+
+    static let defaultSystemPrompt = "You are a fast, accurate, and concise AI assistant. Reply in the same language as the user (defaulting to English). When analyzing attached text or images, get straight to the point."
+
+    static let legacyVietnameseSystemPrompt = "Bạn là trợ lý AI nhanh, chính xác và ngắn gọn. Trả lời cùng ngôn ngữ với người dùng (ưu tiên tiếng Việt nếu người dùng hỏi tiếng Việt). Khi phân tích ảnh hoặc đoạn text đính kèm, đi thẳng vào trọng tâm."
+
+    static func resolveSystemPrompt(stored: String?) -> String {
+        guard let stored else { return defaultSystemPrompt }
+        if stored.trimmingCharacters(in: .whitespacesAndNewlines) == legacyVietnameseSystemPrompt {
+            return defaultSystemPrompt
+        }
+        return stored
     }
 
     private enum Keys {
@@ -104,7 +123,12 @@ final class AppSettings: ObservableObject {
         self.ignoredBundleIDsText = defaults.string(forKey: Keys.ignoredBundleIDsText) ?? "org.blenderfoundation.blender, com.figma.Desktop"
         self.selectedModelID = defaults.string(forKey: Keys.selectedModelID) ?? "claude_ccx:sonnet"
         self.selectedCCXProfile = defaults.string(forKey: Keys.selectedCCXProfile) ?? ""
-        self.systemPrompt = defaults.string(forKey: Keys.systemPrompt) ?? "Bạn là trợ lý AI nhanh, chính xác và ngắn gọn. Trả lời cùng ngôn ngữ với người dùng (ưu tiên tiếng Việt nếu người dùng hỏi tiếng Việt). Khi phân tích ảnh hoặc đoạn text đính kèm, đi thẳng vào trọng tâm."
+        let storedPrompt = defaults.string(forKey: Keys.systemPrompt)
+        let resolvedPrompt = Self.resolveSystemPrompt(stored: storedPrompt)
+        self.systemPrompt = resolvedPrompt
+        if storedPrompt != nil && resolvedPrompt != storedPrompt {
+            defaults.set(resolvedPrompt, forKey: Keys.systemPrompt)
+        }
         self.keepChatPinnedByDefault = defaults.object(forKey: Keys.keepChatPinnedByDefault) as? Bool ?? true
     }
 }

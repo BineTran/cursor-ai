@@ -45,7 +45,8 @@ final class TextSelectionService {
             kAXFocusedUIElementAttribute as CFString,
             &focusedObj
         )
-        guard focusErr == .success, let focused = focusedObj else { return nil }
+        guard focusErr == .success, let focused = focusedObj,
+              CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
         let element = focused as! AXUIElement
 
         // Direct kAXSelectedTextAttribute

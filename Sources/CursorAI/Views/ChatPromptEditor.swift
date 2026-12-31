@@ -39,7 +39,7 @@ struct ChatPromptEditor: NSViewRepresentable {
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
-        textView.setAccessibilityLabel("Câu hỏi")
+        textView.setAccessibilityLabel("Question")
         scrollView.documentView = textView
 
         DispatchQueue.main.async {

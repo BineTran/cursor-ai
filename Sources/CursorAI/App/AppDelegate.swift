@@ -10,6 +10,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var cancellables = Set<AnyCancellable>()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Prevent broken pipes to child CLI processes from terminating the app
+        signal(SIGPIPE, SIG_IGN)
+
         // Menu-bar resident app without Dock icon clutter
         NSApp.setActivationPolicy(.accessory)
 
@@ -27,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if PermissionService.shared.accessibilityGranted {
             let started = GlobalEventMonitor.shared.start()
             if started {
-                OverlayCoordinator.shared.showToast("CursorAI đang chạy. Bôi đen text để hỏi AI.")
+                OverlayCoordinator.shared.showToast("CursorAI is running. Highlight text to ask AI.")
             }
         } else {
             openSettingsWindow()
@@ -36,22 +39,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         PermissionService.shared.startPolling {
             let ok = GlobalEventMonitor.shared.start()
             if ok {
-                OverlayCoordinator.shared.showToast("Đã có quyền Trợ năng. Bôi đen text để hỏi AI.")
+                OverlayCoordinator.shared.showToast("Accessibility granted. Highlight text to ask AI.")
             }
         }
 
-        // Rebuild menu bar summary whenever AI discovery or settings change
-        AIDiscoveryService.shared.$ccxProfiles
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.rebuildStatusMenu() }
-            .store(in: &cancellables)
-
-        AppSettings.shared.objectWillChange
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in
-                DispatchQueue.main.async { self?.rebuildStatusMenu() }
-            }
-            .store(in: &cancellables)
+        // Rebuild menu bar only when menu-visible state changes
+        Publishers.MergeMany([
+            AIDiscoveryService.shared.$ccxProfiles.map { _ in () }.eraseToAnyPublisher(),
+            AIDiscoveryService.shared.$availableModels.map { _ in () }.eraseToAnyPublisher(),
+            AppSettings.shared.$enableTextSelectionPopup.map { _ in () }.eraseToAnyPublisher(),
+            AppSettings.shared.$enableRightDragScreenshot.map { _ in () }.eraseToAnyPublisher(),
+            AppSettings.shared.$selectedModelID.map { _ in () }.eraseToAnyPublisher(),
+            AppSettings.shared.$selectedCCXProfile.map { _ in () }.eraseToAnyPublisher()
+        ])
+        .receive(on: RunLoop.main)
+        .sink { [weak self] in self?.rebuildStatusMenu() }
+        .store(in: &cancellables)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -93,24 +96,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         menu.addItem(.separator())
 
-        let openChat = NSMenuItem(title: "Mở khung chat", action: #selector(openQuickChat), keyEquivalent: " ")
+        let openChat = NSMenuItem(title: "Open Chat", action: #selector(openQuickChat), keyEquivalent: " ")
         openChat.keyEquivalentModifierMask = [.option]
         openChat.target = self
         menu.addItem(openChat)
 
-        let captureRegion = NSMenuItem(title: "Chụp một vùng màn hình", action: #selector(startScreenshot), keyEquivalent: "s")
+        let captureRegion = NSMenuItem(title: "Capture Screen Region", action: #selector(startScreenshot), keyEquivalent: "s")
         captureRegion.keyEquivalentModifierMask = [.option, .shift]
         captureRegion.target = self
         menu.addItem(captureRegion)
 
         menu.addItem(.separator())
 
-        let toggleText = NSMenuItem(title: "Hiện thanh nổi khi bôi đen text", action: #selector(toggleTextSelection), keyEquivalent: "")
+        let toggleText = NSMenuItem(title: "Show Floating Bar on Text Selection", action: #selector(toggleTextSelection), keyEquivalent: "")
         toggleText.target = self
         toggleText.state = settings.enableTextSelectionPopup ? .on : .off
         menu.addItem(toggleText)
 
-        let toggleRightDrag = NSMenuItem(title: "Kéo chuột phải để chụp", action: #selector(toggleRightDrag), keyEquivalent: "")
+        let toggleRightDrag = NSMenuItem(title: "Right-Drag to Capture", action: #selector(toggleRightDrag), keyEquivalent: "")
         toggleRightDrag.target = self
         toggleRightDrag.state = settings.enableRightDragScreenshot ? .on : .off
         menu.addItem(toggleRightDrag)
@@ -126,24 +129,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 item.state = (discovery.activeCCXProfile()?.name == profile.name) ? .on : .off
                 sub.addItem(item)
             }
-            let ccxMenu = NSMenuItem(title: "Tài khoản Claude", action: nil, keyEquivalent: "")
+            let ccxMenu = NSMenuItem(title: "Claude Accounts", action: nil, keyEquivalent: "")
             ccxMenu.submenu = sub
             menu.addItem(ccxMenu)
         }
 
         menu.addItem(.separator())
 
-        let settingsItem = NSMenuItem(title: "Cài đặt…", action: #selector(openSettingsWindow), keyEquivalent: ",")
+        let settingsItem = NSMenuItem(title: "Settings…", action: #selector(openSettingsWindow), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
 
-        let refreshAI = NSMenuItem(title: "Làm mới quota", action: #selector(refreshAIStatus), keyEquivalent: "r")
+        let refreshAI = NSMenuItem(title: "Refresh Quota", action: #selector(refreshAIStatus), keyEquivalent: "r")
         refreshAI.target = self
         menu.addItem(refreshAI)
 
         menu.addItem(.separator())
 
-        let quit = NSMenuItem(title: "Thoát CursorAI", action: #selector(quitApp), keyEquivalent: "q")
+        let quit = NSMenuItem(title: "Quit CursorAI", action: #selector(quitApp), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
 
@@ -178,16 +181,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Never visible (accessory app), but ⌘C, ⌘V, ⌘A and ⌘Z only reach text views through a menu.
     static func makeMainMenu() -> NSMenu {
-        let edit = NSMenu(title: "Sửa")
-        edit.addItem(withTitle: "Hoàn tác", action: Selector(("undo:")), keyEquivalent: "z")
-        edit.addItem(withTitle: "Làm lại", action: Selector(("redo:")), keyEquivalent: "Z")
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
         edit.addItem(.separator())
-        edit.addItem(withTitle: "Cắt", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "Dán", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "Chọn tất cả", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        let window = NSMenu(title: "Cửa sổ")
-        window.addItem(withTitle: "Đóng", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let window = NSMenu(title: "Window")
+        window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
 
         let main = NSMenu()
         // The first item is always the app menu
@@ -226,7 +229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func refreshAIStatus() {
         Task {
             await AIDiscoveryService.shared.refreshAll(forceCCXRefresh: true)
-            OverlayCoordinator.shared.showToast("Đã làm mới quota")
+            OverlayCoordinator.shared.showToast("Quota refreshed")
         }
     }
 

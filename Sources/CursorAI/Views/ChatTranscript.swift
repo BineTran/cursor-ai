@@ -118,7 +118,7 @@ struct ChatTranscript: View {
         Button(action: action) {
             HStack(spacing: Theme.Space.xs) {
                 Image(systemName: "arrow.down").font(.system(size: 10, weight: .medium))
-                Text("Xuống cuối")
+                Text("Jump to bottom")
             }
         }
         .buttonStyle(QuietTextButtonStyle(color: .primary, horizontalPadding: 12))
@@ -145,17 +145,17 @@ private struct QuestionBubble: View {
                     .scaledToFit()
                     .frame(maxWidth: 220, maxHeight: 140)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.inner, style: .continuous))
-                    .accessibilityLabel("Ảnh đã gửi")
+                    .accessibilityLabel("Sent image")
             }
             if let text = message.attachedText {
                 VStack(alignment: .trailing, spacing: Theme.Space.xs) {
                     Button { showsFullText.toggle() } label: {
-                        Label("Đoạn đã chọn · \(text.count) ký tự", systemImage: "text.quote")
+                        Label("Selected text · \(text.count == 1 ? "1 char" : "\(text.count) chars")", systemImage: "text.quote")
                             .monospacedDigit()
                     }
                     .buttonStyle(QuietTextButtonStyle(horizontalPadding: Theme.Space.m))
-                    .help(showsFullText ? "Thu gọn" : "Xem hết đoạn đã chọn")
-                    .accessibilityValue(showsFullText ? "Đang mở" : "Đang thu gọn")
+                    .help(showsFullText ? "Collapse" : "Show full selected text")
+                    .accessibilityValue(showsFullText ? "Expanded" : "Collapsed")
                     if showsFullText {
                         AttachedTextBody(text: text)
                             .padding(.horizontal, Theme.Space.m)
@@ -189,7 +189,7 @@ private struct AnswerRow: View {
             if message.content.isEmpty, message.isStreaming {
                 HStack(spacing: Theme.Space.s) {
                     ProgressView().controlSize(.small)
-                    Text("Đang trả lời…")
+                    Text("Answering…")
                         .font(Theme.Typo.body)
                         .foregroundStyle(Theme.secondaryText)
                 }
@@ -207,9 +207,9 @@ private struct AnswerRow: View {
                     Spacer(minLength: Theme.Space.s)
                     CopyButton(text: message.content)
                     if isLast {
-                        Button("Hỏi lại", action: onRetry)
+                        Button("Retry", action: onRetry)
                             .buttonStyle(QuietTextButtonStyle())
-                            .help("Gửi lại câu hỏi này, thay câu trả lời hiện tại")
+                            .help("Send this question again, replacing the current answer")
                     }
                 }
                 .padding(.trailing, -Theme.Space.s)
@@ -234,7 +234,7 @@ private struct ChatErrorRow: View {
             HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xs) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(Theme.warning)
-                    .accessibilityLabel("Lỗi")
+                    .accessibilityLabel("Error")
                 Text(title).fontWeight(.semibold)
             }
             .font(Theme.Typo.body)
@@ -275,16 +275,16 @@ private struct ChatErrorRow: View {
                 Button { refresh(account) } label: {
                     HStack(spacing: Theme.Space.xs) {
                         if isRefreshing { ProgressView().controlSize(.mini) }
-                        Text(isRefreshing ? "Đang làm mới…" : "Làm mới token")
+                        Text(isRefreshing ? "Refreshing…" : "Refresh token")
                     }
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(isRefreshing)
-                Button("Thử lại", action: onRetry).disabled(isRefreshing)
+                Button("Retry", action: onRetry).disabled(isRefreshing)
             } else {
-                Button("Thử lại", action: onRetry).buttonStyle(.borderedProminent)
+                Button("Retry", action: onRetry).buttonStyle(.borderedProminent)
             }
-            Button("Cài đặt…", action: onOpenSettings)
+            Button("Settings…", action: onOpenSettings)
         }
         .buttonStyle(.bordered)
         .controlSize(.regular)
@@ -293,7 +293,7 @@ private struct ChatErrorRow: View {
     private var isTokenError: Bool {
         guard message.ccxProfile != nil else { return false }
         let text = message.content.lowercased()
-        return ["401", "unauthorized", "authenticat", "oauth", "/login", "token has expired", "token expired", "hết hạn"]
+        return ["401", "unauthorized", "authenticat", "oauth", "/login", "token has expired", "token expired"]
             .contains { text.contains($0) }
     }
 
@@ -304,13 +304,13 @@ private struct ChatErrorRow: View {
     }
 
     private var title: String {
-        guard isTokenError, let name = message.ccxProfile else { return "Không trả lời được" }
-        return "Token của tài khoản \"\(name)\" đã hết hạn"
+        guard isTokenError, let name = message.ccxProfile else { return "Couldn't get a response" }
+        return "Token for \"\(name)\" expired"
     }
 
     private var detail: String {
         isTokenError
-            ? "Làm mới token rồi thử lại, hoặc chọn tài khoản khác ở menu phía trên."
+            ? "Refresh the token and try again, or pick another account from the menu above."
             : message.content
     }
 
@@ -323,8 +323,8 @@ private struct ChatErrorRow: View {
             refreshResult = (
                 result.success,
                 result.success
-                    ? "Đã làm mới token. Bấm Thử lại để gửi lại câu hỏi."
-                    : (result.message.isEmpty ? "Không làm mới được token. Mở Cài đặt để kiểm tra tài khoản." : result.message)
+                    ? "Token refreshed. Click Retry to send the question again."
+                    : (result.message.isEmpty ? "Couldn't refresh token. Open Settings to check your account." : result.message)
             )
         }
     }
@@ -338,10 +338,10 @@ private struct ChatEmptyState: View {
     @State private var clipboardHasText = false
 
     private static let imagePrompts: [(title: String, prompt: String)] = [
-        ("Mô tả ảnh", "Phân tích và mô tả chi tiết những gì có trong ảnh này bằng tiếng Việt."),
-        ("Đọc chữ trong ảnh", "Trích xuất chính xác toàn bộ văn bản xuất hiện trong ảnh này."),
-        ("Tìm lỗi trong ảnh", "Xem kỹ ảnh này, chỉ ra lỗi hoặc vấn đề UI/code (nếu có) và gợi ý cách khắc phục."),
-        ("Dịch chữ trong ảnh", "Dịch toàn bộ nội dung chữ trong ảnh này sang tiếng Việt tự nhiên.")
+        ("Describe image", "Analyze and describe what is shown in this image in detail."),
+        ("Extract text", "Extract all text visible in this image accurately."),
+        ("Find issues", "Inspect this image closely, point out any UI, code, or other issues, and suggest how to fix them."),
+        ("Translate text", "Translate all text in this image into natural English.")
     ]
 
     var body: some View {
@@ -373,14 +373,14 @@ private struct ChatEmptyState: View {
     }
 
     private var title: String {
-        if session.attachedImage != nil { return "Hỏi về ảnh vừa chụp" }
-        if session.attachedText != nil { return "Hỏi về đoạn đã chọn" }
-        return "Hỏi nhanh"
+        if session.attachedImage != nil { return "Ask about this capture" }
+        if session.attachedText != nil { return "Ask about selected text" }
+        return "Quick ask"
     }
 
     private var hint: String {
         if session.attachedImage != nil || session.attachedText != nil {
-            return "Gõ câu hỏi bên dưới, hoặc chọn nhanh:"
+            return "Type a question below, or pick an action:"
         }
         return Self.generalHint(
             text: settings.enableTextSelectionPopup,
@@ -392,13 +392,13 @@ private struct ChatEmptyState: View {
     /// Mentions only the triggers that are switched on, with the key they really need.
     static func generalHint(text: Bool, drag: Bool, modifier: RightDragModifier) -> String {
         let dragHint = modifier == .none
-            ? "giữ chuột phải và kéo để chụp một vùng"
-            : "giữ \(modifier.displayName) và kéo chuột phải để chụp một vùng"
+            ? "right-click and drag to capture a region"
+            : "hold \(modifier.displayName) and right-drag to capture a region"
         switch (text, drag) {
-        case (true, true): return "Bôi đen text ở app bất kỳ, hoặc \(dragHint)."
-        case (true, false): return "Bôi đen text ở app bất kỳ để hỏi về đoạn đó."
+        case (true, true): return "Highlight text in any app, or \(dragHint)."
+        case (true, false): return "Highlight text in any app to ask about it."
         case (false, true): return dragHint.prefix(1).uppercased() + dragHint.dropFirst() + "."
-        case (false, false): return "Gõ câu hỏi bên dưới, hoặc dán ảnh vào ô nhập."
+        case (false, false): return "Type a question below, or paste an image."
         }
     }
 
@@ -415,12 +415,12 @@ private struct ChatEmptyState: View {
                 }
             } else {
                 if clipboardHasText {
-                    Button("Tóm tắt clipboard") {
+                    Button("Summarize clipboard") {
                         if !session.summarizeClipboard() { clipboardHasText = false }
                     }
                 }
-                Button("Soạn email tiếng Anh…") {
-                    session.draftInput = "Viết email tiếng Anh với nội dung: "
+                Button("Draft an email…") {
+                    session.draftInput = "Draft an email about: "
                 }
             }
         }

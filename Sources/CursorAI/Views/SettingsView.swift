@@ -8,8 +8,8 @@ enum SettingsTab: Int, CaseIterable {
     var title: String {
         switch self {
         case .ai: return "AI"
-        case .triggers: return "Thao tác"
-        case .permissions: return "Quyền"
+        case .triggers: return "Triggers"
+        case .permissions: return "Permissions"
         }
     }
 
@@ -83,9 +83,9 @@ struct AISettingsView: View {
                 }
             } header: {
                 HStack {
-                    Text("Dịch vụ")
+                    Text("Providers")
                     Spacer()
-                    Button(discovery.isRefreshing ? "Đang kiểm tra…" : "Kiểm tra lại") {
+                    Button(discovery.isRefreshing ? "Checking…" : "Recheck") {
                         Task { await discovery.refreshAll(forceCCXRefresh: true) }
                     }
                     .buttonStyle(QuietTextButtonStyle())
@@ -95,7 +95,7 @@ struct AISettingsView: View {
             }
 
             if !discovery.ccxProfiles.isEmpty {
-                Section("Tài khoản Claude") {
+                Section("Claude Accounts") {
                     ForEach(discovery.ccxProfiles) { profile in
                         AccountRow(
                             profile: profile,
@@ -108,14 +108,14 @@ struct AISettingsView: View {
                 }
             }
 
-            Section("Trả lời") {
-                Picker("Model mặc định", selection: $settings.selectedModelID) {
+            Section("Responses") {
+                Picker("Default model", selection: $settings.selectedModelID) {
                     ForEach(discovery.availableModels) { model in
                         Text(model.displayName).tag(model.id)
                     }
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Chỉ dẫn cho AI")
+                    Text("System instructions")
                     TextEditor(text: $settings.systemPrompt)
                         .font(Theme.Typo.body)
                         .scrollContentBackground(.hidden)
@@ -129,7 +129,7 @@ struct AISettingsView: View {
                             RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
                                 .strokeBorder(Theme.separator, lineWidth: 1)
                         )
-                        .accessibilityLabel("Chỉ dẫn cho AI")
+                        .accessibilityLabel("System instructions")
                 }
             }
         }
@@ -145,7 +145,7 @@ struct AISettingsView: View {
                 WarningLabel(text: detail)
             }
         } else {
-            Text("Đang kiểm tra…").foregroundStyle(Theme.secondaryText)
+            Text("Checking…").foregroundStyle(Theme.secondaryText)
         }
     }
 }
@@ -193,12 +193,12 @@ private struct AccountRow: View {
 
                 if profile.isHealthy {
                     VStack(spacing: Theme.Space.xs) {
-                        quota("5 giờ", profile.fiveHour?.pct)
-                        quota("7 ngày", profile.sevenDay?.pct)
+                        quota("5-hour", profile.fiveHour?.pct)
+                        quota("7-day", profile.sevenDay?.pct)
                     }
                 } else {
                     WarningLabel(text: profile.statusText).font(Theme.Typo.label)
-                    Button(isRefreshing ? "Đang làm mới…" : "Làm mới token", action: refresh)
+                    Button(isRefreshing ? "Refreshing…" : "Refresh token", action: refresh)
                         .disabled(isRefreshing)
                 }
             }
@@ -216,7 +216,7 @@ private struct AccountRow: View {
     private func quota(_ label: String, _ pct: Int?) -> some View {
         if let pct {
             HStack(spacing: 6) {
-                Text(label).frame(width: 42, alignment: .leading)
+                Text(label).frame(width: 46, alignment: .leading)
                 ProgressView(value: Double(min(max(pct, 0), 100)), total: 100)
                     .progressViewStyle(QuotaBarStyle(
                         color: pct >= 85 ? Color(nsColor: .systemRed) : pct >= 65 ? Color(nsColor: .systemOrange) : .secondary
@@ -228,7 +228,7 @@ private struct AccountRow: View {
             .monospacedDigit()
             .foregroundStyle(Theme.secondaryText)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Đã dùng \(pct)% quota \(label)")
+            .accessibilityLabel("\(pct)% of \(label) quota used")
         }
     }
 
@@ -239,7 +239,7 @@ private struct AccountRow: View {
             let result = await discovery.refreshCCXToken(profileName: profile.name)
             isRefreshing = false
             if !result.success {
-                refreshError = result.message.isEmpty ? "Không làm mới được token." : result.message
+                refreshError = result.message.isEmpty ? "Couldn't refresh token." : result.message
             }
         }
     }
@@ -266,21 +266,21 @@ struct TriggerSettingsView: View {
 
     var body: some View {
         Form {
-            Section("Bôi đen text") {
-                Toggle("Hiện thanh nổi khi bôi đen text", isOn: $settings.enableTextSelectionPopup)
+            Section("Text Selection") {
+                Toggle("Show floating bar on text selection", isOn: $settings.enableTextSelectionPopup)
                 Toggle(isOn: $settings.enableClipboardFallback) {
                     RowLabel(
-                        title: "Hỗ trợ app Electron và web",
-                        note: "Dùng ⌘C khi app không cho đọc trực tiếp, sau đó trả lại clipboard cũ."
+                        title: "Support Electron and web apps",
+                        note: "Uses ⌘C when an app blocks direct reading, then restores your clipboard."
                     )
                 }
                 .disabled(!settings.enableTextSelectionPopup)
             }
 
-            Section("Kéo chuột phải để chụp") {
-                Toggle("Bật kéo chuột phải để chụp một vùng", isOn: $settings.enableRightDragScreenshot)
+            Section("Right-Drag Screenshot") {
+                Toggle("Enable right-drag to capture a region", isOn: $settings.enableRightDragScreenshot)
                 Group {
-                    Picker("Phím bổ trợ", selection: $settings.rightDragModifier) {
+                    Picker("Modifier key", selection: $settings.rightDragModifier) {
                         ForEach(RightDragModifier.allCases) { Text($0.displayName).tag($0) }
                     }
                     LabeledContent {
@@ -288,38 +288,38 @@ struct TriggerSettingsView: View {
                             // No `step:` here: it would draw a tick mark for every value
                             Slider(value: threshold, in: 6...36)
                                 .frame(width: 130)
-                                .accessibilityLabel("Khoảng kéo tối thiểu")
+                                .accessibilityLabel("Minimum drag distance")
                             Text("\(Int(settings.rightDragThreshold)) px")
                                 .monospacedDigit()
                                 .frame(width: 40, alignment: .trailing)
                         }
                     } label: {
                         RowLabel(
-                            title: "Khoảng kéo tối thiểu",
-                            note: "Kéo ngắn hơn mức này thì vẫn là click chuột phải."
+                            title: "Minimum drag distance",
+                            note: "Drags shorter than this stay a normal right-click."
                         )
                     }
                 }
                 .disabled(!settings.enableRightDragScreenshot)
             }
 
-            Section("Không chạy trong các app này") {
+            Section("Ignored Apps") {
                 ForEach(ignoredApps, id: \.self) { bundleID in
                     IgnoredAppRow(bundleID: bundleID, isSelected: selectedApp == bundleID) {
                         selectedApp = selectedApp == bundleID ? nil : bundleID
                     }
                 }
                 HStack(spacing: Theme.Space.xs) {
-                    IconButton(symbol: "plus", label: "Thêm app", side: 22, action: addApps)
-                    IconButton(symbol: "minus", label: "Xoá app đang chọn", side: 22, action: removeSelected)
+                    IconButton(symbol: "plus", label: "Add app", side: 22, action: addApps)
+                    IconButton(symbol: "minus", label: "Remove selected app", side: 22, action: removeSelected)
                         .disabled(selectedApp == nil)
                 }
             }
 
-            Section("Khung chat") {
-                Toggle("Giữ khung chat mở khi bấm ra ngoài", isOn: $settings.keepChatPinnedByDefault)
-                LabeledContent("Mở hoặc ẩn khung chat", value: "⌥ Space")
-                LabeledContent("Chụp một vùng màn hình", value: "⌥ ⇧ S")
+            Section("Chat Window") {
+                Toggle("Keep chat open when clicking outside", isOn: $settings.keepChatPinnedByDefault)
+                LabeledContent("Show or hide chat", value: "⌥ Space")
+                LabeledContent("Capture screen region", value: "⌥ ⇧ S")
             }
         }
     }
@@ -338,8 +338,8 @@ struct TriggerSettingsView: View {
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
         panel.allowedContentTypes = [.application]
         panel.allowsMultipleSelection = true
-        panel.prompt = "Thêm"
-        panel.message = "Chọn app mà CursorAI không nên chạy"
+        panel.prompt = "Add"
+        panel.message = "Choose apps where CursorAI should stay inactive"
         guard panel.runModal() == .OK else { return }
         settings.addIgnoredApps(panel.urls.compactMap { Bundle(url: $0)?.bundleIdentifier })
     }
@@ -393,26 +393,26 @@ struct PermissionSettingsView: View {
         Form {
             Section {
                 row(
-                    "Trợ năng (Accessibility)",
-                    note: "Để biết khi nào bạn bôi đen text hoặc kéo chuột phải.",
+                    "Accessibility",
+                    note: "Needed to detect highlighted text and right-click drags.",
                     granted: permissions.accessibilityGranted,
                     request: permissions.requestAccessibilityPrompt
                 )
                 row(
-                    "Ghi màn hình (Screen Recording)",
-                    note: "Để chụp đúng vùng bạn kéo chọn.",
+                    "Screen Recording",
+                    note: "Needed to capture the screen region you select.",
                     granted: permissions.screenRecordingGranted,
                     request: permissions.requestScreenRecordingPrompt
                 )
             } header: {
-                Text("Quyền trên macOS")
+                Text("macOS Permissions")
             } footer: {
                 VStack(alignment: .leading, spacing: Theme.Space.m) {
-                    Text("Đã cấp mà vẫn báo thiếu? Xoá CursorAI khỏi danh sách trong System Settings rồi thêm lại.")
+                    Text("Already enabled but still showing as missing? Remove CursorAI from the list in System Settings and add it again.")
                         .font(Theme.Typo.small)
                         .foregroundStyle(Theme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button("Kiểm tra lại", action: recheck)
+                    Button("Recheck", action: recheck)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -427,9 +427,9 @@ struct PermissionSettingsView: View {
     private func row(_ title: String, note: String, granted: Bool, request: @escaping () -> Void) -> some View {
         LabeledContent {
             if granted {
-                Label("Đã cấp", systemImage: "checkmark").foregroundStyle(Theme.secondaryText)
+                Label("Granted", systemImage: "checkmark").foregroundStyle(Theme.secondaryText)
             } else {
-                Button("Cấp quyền…", action: request).buttonStyle(.borderedProminent)
+                Button("Grant…", action: request).buttonStyle(.borderedProminent)
             }
         } label: {
             RowLabel(title: title, note: note)

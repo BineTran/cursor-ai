@@ -27,7 +27,7 @@ struct ChatComposer: View {
             HStack {
                 IconButton(
                     symbol: "camera.viewfinder",
-                    label: "Chụp một vùng màn hình (⌥⇧S)",
+                    label: "Capture screen region (⌥⇧S)",
                     action: onStartScreenshot
                 )
                 Spacer()
@@ -42,10 +42,10 @@ struct ChatComposer: View {
     }
 
     private var placeholder: String {
-        if session.attachedImage != nil { return "Hỏi về ảnh này…" }
-        if session.attachedText != nil { return "Hỏi về đoạn này…" }
-        if !session.messages.isEmpty { return "Hỏi tiếp…" }
-        return "Nhập câu hỏi hoặc dán ảnh…"
+        if session.attachedImage != nil { return "Ask about this image…" }
+        if session.attachedText != nil { return "Ask about this text…" }
+        if !session.messages.isEmpty { return "Ask a follow-up…" }
+        return "Ask a question or paste an image…"
     }
 
     // MARK: - Context
@@ -57,11 +57,11 @@ struct ChatComposer: View {
                     .foregroundStyle(Theme.secondaryText)
                     .frame(width: Theme.controlSide)
                     .accessibilityHidden(true)
-                stripTitle("Đoạn đã chọn", detail: "\(text.count) ký tự")
+                stripTitle("Selected text", detail: text.count == 1 ? "1 char" : "\(text.count) chars")
                 Spacer(minLength: 0)
-                Button(showsFullText ? "Thu gọn" : "Xem hết") { showsFullText.toggle() }
+                Button(showsFullText ? "Collapse" : "Show all") { showsFullText.toggle() }
                     .buttonStyle(QuietTextButtonStyle())
-                IconButton(symbol: "xmark", label: "Bỏ đoạn đã chọn", side: 22, action: session.clearAttachedText)
+                IconButton(symbol: "xmark", label: "Remove selected text", side: 22, action: session.clearAttachedText)
                     .frame(width: Theme.controlSide)
             }
             .font(Theme.Typo.label)
@@ -87,8 +87,8 @@ struct ChatComposer: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Xem ảnh lớn")
-            .accessibilityLabel("Xem ảnh lớn")
+            .help("View full image")
+            .accessibilityLabel("View full image")
             .popover(isPresented: $showsImage) {
                 Image(nsImage: image.preview)
                     .resizable()
@@ -96,9 +96,9 @@ struct ChatComposer: View {
                     .frame(maxWidth: 480, maxHeight: 360)
                     .padding(Theme.Space.s)
             }
-            stripTitle("Ảnh vùng đã chụp", detail: "\(Int(image.size.width)) × \(Int(image.size.height))")
+            stripTitle("Captured image", detail: "\(Int(image.size.width)) × \(Int(image.size.height))")
             Spacer(minLength: 0)
-            IconButton(symbol: "xmark", label: "Bỏ ảnh", side: 22, action: session.clearAttachedImage)
+            IconButton(symbol: "xmark", label: "Remove image", side: 22, action: session.clearAttachedImage)
                 .frame(width: Theme.controlSide)
         }
         .font(Theme.Typo.label)
@@ -121,16 +121,16 @@ struct ChatComposer: View {
                 Image(systemName: "stop.fill")
             }
             .buttonStyle(SendButtonStyle(isStop: true))
-            .help("Dừng trả lời")
-            .accessibilityLabel("Dừng trả lời")
+            .help("Stop response")
+            .accessibilityLabel("Stop response")
         } else {
             Button(action: session.sendCurrentDraft) {
                 Image(systemName: "arrow.up")
             }
             .buttonStyle(SendButtonStyle(isStop: false))
             .disabled(session.draftInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            .help("Gửi (Enter)")
-            .accessibilityLabel("Gửi")
+            .help("Send (Enter)")
+            .accessibilityLabel("Send")
         }
     }
 }

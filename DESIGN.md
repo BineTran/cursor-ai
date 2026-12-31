@@ -13,7 +13,7 @@ CursorAI is a thin layer next to the cursor. The user's text and the answer are 
 | States | Every button has hover, pressed, focus and disabled. Icon-only buttons need `.help` and an accessibility label |
 | Contrast | Small text at least 4.5:1 |
 | Status | Say nothing when all is well. A problem gets an icon and words, never color alone |
-| Copy | Vietnamese, short. "Copy", "token" and "model" stay in English |
+| Copy | English, short and direct |
 
 Not used: gradients, glow, `sparkles` or `wand` symbols, `●○` as icons, boxes inside boxes.
 

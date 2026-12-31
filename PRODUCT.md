@@ -8,7 +8,7 @@ macOS (native SwiftUI + AppKit, macOS 15+). Not web.
 
 ## Users
 
-The owner of this Mac, who reads, writes and codes in Vietnamese and English and already pays for AI subscriptions through local CLIs. (Inferred from the README and the copy.)
+macOS developers and knowledge workers who want fast, in-place AI assistance using AI subscriptions they already signed in to through local CLIs.
 
 ## Product Purpose
 
@@ -27,8 +27,8 @@ Floats above any app, in light or dark, on any wallpaper. Uses are short and fre
 - Text selection opens an action pill; right-click drag captures a region; `⌥ Space` toggles the chat; `⌥ ⇧ S` captures a region.
 - Switch model or `ccx` profile in the middle of a conversation, see 5-hour and 7-day quota, refresh an expired token.
 - Needs the Accessibility and Screen Recording permissions.
-- Ad-hoc signed: a rebuild can make macOS ask for both permissions again.
-- UI language is Vietnamese. "Copy", "token" and "model" stay in English.
+- Signs with a local certificate (`scripts/create-signing-cert.sh`) so macOS preserves permissions across rebuilds; falls back to ad-hoc signing otherwise.
+- UI language is English.
 
 ## Brand Commitments
 

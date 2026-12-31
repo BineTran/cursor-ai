@@ -76,7 +76,7 @@ final class ChatSessionStore: ObservableObject {
         if let lastIdx = messages.indices.last, messages[lastIdx].isStreaming {
             messages[lastIdx].isStreaming = false
             if messages[lastIdx].content.isEmpty {
-                messages[lastIdx].content = "_(Đã dừng phản hồi)_"
+                messages[lastIdx].content = "_(Response stopped)_"
             }
         }
     }

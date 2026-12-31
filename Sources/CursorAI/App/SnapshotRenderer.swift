@@ -54,7 +54,7 @@ enum SnapshotRenderer {
         }
         NSApp.appearance = nil
         if part == nil || part == "checks" {
-            renderSelection()
+            renderSelection(allowHeadless: part == "checks")
             checkSettings()
             checkMenu()
             checkMarkdown()
@@ -111,8 +111,8 @@ enum SnapshotRenderer {
         let pills = VStack(alignment: .leading, spacing: 16) {
             FloatingPillView(mode: .textSelection, onDismiss: {})
             FloatingPillView(mode: .screenshotRegion, onDismiss: {})
-            ToastView(message: "Đã làm mới quota", kind: .success)
-            ToastView(message: "Chưa có quyền Ghi màn hình", kind: .warning)
+            ToastView(message: "Quota refreshed", kind: .success)
+            ToastView(message: "Screen Recording permission required", kind: .warning)
         }
         .padding(20)
         snapshot(pills, "pill-\(suffix)", appearance)
@@ -152,7 +152,7 @@ enum SnapshotRenderer {
         let question = ChatMessage(
             role: .user, content: QuickActionPreset.summarize.autoPrompt ?? "", attachedText: sampleText
         )
-        let imageQuestion = ChatMessage(role: .user, content: "Ảnh này là gì?", attachedImage: sampleChatImage())
+        let imageQuestion = ChatMessage(role: .user, content: "What is this image?", attachedImage: sampleChatImage())
         func answer(_ text: String, streaming: Bool = false) -> ChatMessage {
             ChatMessage(role: .assistant, content: text, modelLabel: "Claude Sonnet · work", ccxProfile: "work", isStreaming: streaming)
         }
@@ -166,7 +166,7 @@ enum SnapshotRenderer {
         snapshot(chat, "chat-text-\(suffix)", size: standard, appearance)
         reset(image: true)
         snapshot(chat, "chat-image-\(suffix)", size: standard, appearance)
-        reset([imageQuestion, answer("Biểu đồ doanh thu theo tháng.")])
+        reset([imageQuestion, answer("Monthly revenue chart.")])
         snapshot(chat, "chat-image-sent-\(suffix)", size: standard, appearance)
         reset([question, answer("", streaming: true)])
         snapshot(chat, "chat-waiting-\(suffix)", size: standard, appearance)
@@ -179,15 +179,15 @@ enum SnapshotRenderer {
         settings.selectedCCXProfile = "main"
         snapshot(chat, "chat-error-token-\(suffix)", size: standard, appearance)
         reset([question, ChatMessage(
-            role: .assistant, content: "Codex không trả về kết quả (exit 1).", isError: true
+            role: .assistant, content: "Codex returned no output (exit 1).", isError: true
         )])
         settings.selectedModelID = "codex:long"
         snapshot(chat, "chat-error-other-\(suffix)", size: standard, appearance)
 
         // Hard case: smallest window, long model name, 5,000 characters of context, several draft lines
-        reset(text: String(repeating: "Một đoạn văn dài để thử. ", count: 200), [question, answer(sampleAnswer)])
+        reset(text: String(repeating: "A long sample paragraph for testing. ", count: 140), [question, answer(sampleAnswer)])
         settings.selectedModelID = "claude_ccx:long"
-        session.draftInput = "Dòng một\nDòng hai\nDòng ba, dài hơn một chút để thấy chữ tự xuống dòng trong ô nhập"
+        session.draftInput = "Line one\nLine two\nLine three, slightly longer so text wraps inside the composer"
         snapshot(chat, "chat-narrow-\(suffix)", size: NSSize(width: 360, height: 340), appearance)
         reset()
     }
@@ -201,11 +201,11 @@ enum SnapshotRenderer {
 
     private static func checkMarkdown() {
         typealias Line = MarkdownParser.ProseLine
-        expect(MarkdownParser.parse("## Tiêu đề\n- một\n  - hai\n- ba") == [.prose([
-            Line(kind: .heading(level: 2), text: "Tiêu đề", startsBlock: false),
-            Line(kind: .item(marker: "•", depth: 0), text: "một", startsBlock: false),
-            Line(kind: .item(marker: "•", depth: 1), text: "hai", startsBlock: false),
-            Line(kind: .item(marker: "•", depth: 0), text: "ba", startsBlock: false)
+        expect(MarkdownParser.parse("## Heading\n- one\n  - two\n- three") == [.prose([
+            Line(kind: .heading(level: 2), text: "Heading", startsBlock: false),
+            Line(kind: .item(marker: "•", depth: 0), text: "one", startsBlock: false),
+            Line(kind: .item(marker: "•", depth: 1), text: "two", startsBlock: false),
+            Line(kind: .item(marker: "•", depth: 0), text: "three", startsBlock: false)
         ])], "markdown: heading and nested list")
         expect(MarkdownParser.parse("1. a\n   ```swift\n   let x = 1\n     y\n   ```") == [
             .prose([Line(kind: .item(marker: "1.", depth: 0), text: "a", startsBlock: false)]),
@@ -229,24 +229,24 @@ enum SnapshotRenderer {
 
         let view = ProseTextView.make()
         view.frame.size.width = 300
-        view.apply(MarkdownStyler.attributed([Line(kind: .paragraph, text: "xin chào", startsBlock: false)]))
-        view.setSelectedRange(NSRange(location: 0, length: 3))
+        view.apply(MarkdownStyler.attributed([Line(kind: .paragraph, text: "hello world", startsBlock: false)]))
+        view.setSelectedRange(NSRange(location: 0, length: 5))
         view.apply(MarkdownStyler.attributed([
-            Line(kind: .paragraph, text: "xin chào bạn", startsBlock: false),
-            Line(kind: .paragraph, text: "dòng hai", startsBlock: false)
+            Line(kind: .paragraph, text: "hello world again", startsBlock: false),
+            Line(kind: .paragraph, text: "second line", startsBlock: false)
         ]))
-        expect(view.selectedRange() == NSRange(location: 0, length: 3) && view.string == "xin chào bạn\ndòng hai",
+        expect(view.selectedRange() == NSRange(location: 0, length: 5) && view.string == "hello world again\nsecond line",
                "prose: selection survives streaming")
     }
 
     private static func checkRetry() {
         let session = ChatSessionStore.shared
         reset([
-            ChatMessage(role: .user, content: "một"), ChatMessage(role: .assistant, content: "1"),
-            ChatMessage(role: .user, content: "hai"), ChatMessage(role: .assistant, content: "lỗi", isError: true)
+            ChatMessage(role: .user, content: "one"), ChatMessage(role: .assistant, content: "1"),
+            ChatMessage(role: .user, content: "two"), ChatMessage(role: .assistant, content: "error", isError: true)
         ])
         let question = session.removeLastExchange()
-        expect(question?.content == "hai" && session.messages.map(\.content) == ["một", "1"], "retry: removes only the last exchange")
+        expect(question?.content == "two" && session.messages.map(\.content) == ["one", "1"], "retry: removes only the last exchange")
         reset()
         expect(session.removeLastExchange() == nil, "retry: nothing to retry in an empty chat")
         ChatSessionStore.pasteboard.clearContents()
@@ -273,14 +273,14 @@ enum SnapshotRenderer {
     private static func checkLiveScroll() {
         let session = ChatSessionStore.shared
         reset([
-            ChatMessage(role: .user, content: "Hỏi"),
-            ChatMessage(role: .assistant, content: "Bắt đầu", isStreaming: true)
+            ChatMessage(role: .user, content: "Ask"),
+            ChatMessage(role: .assistant, content: "Start", isStreaming: true)
         ])
         let window = host(chat, size: standard, NSAppearance(named: .aqua))
         defer { window.orderOut(nil); reset() }
         func stream() {
             for index in 0..<25 {
-                session.messages[1].content += "\n\nĐoạn \(index) có thêm chữ để khung chat phải cuộn xuống."
+                session.messages[1].content += "\n\nParagraph \(index) adds enough text to make the transcript scroll down."
                 settle(0.02)
             }
             settle()
@@ -308,8 +308,8 @@ enum SnapshotRenderer {
 
         session.messages[1].isStreaming = false
         session.messages += [
-            ChatMessage(role: .user, content: "Câu nữa"),
-            ChatMessage(role: .assistant, content: "Trả lời", isStreaming: true)
+            ChatMessage(role: .user, content: "Follow-up"),
+            ChatMessage(role: .assistant, content: "Answer", isStreaming: true)
         ]
         settle(0.3)
         expect(gap() < 2, "live scroll: a new question returns to the end (gap \(Int(gap())))")
@@ -345,14 +345,14 @@ enum SnapshotRenderer {
         expect(oneLine < 30 && many > oneLine * 3 && many < 120, "editor: grows from 1 to 6 lines (\(oneLine) → \(many))")
 
         view.string = ""
-        view.setMarkedText("tiê", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        view.setMarkedText("caf", selectedRange: NSRange(location: 3, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
         expect(view.hasMarkedText(), "editor: composing")
         view.keyDown(with: key(36, "\r"))
         view.keyDown(with: key(53, "\u{1b}"))
         expect(submits == 1 && escapes == 0, "editor: Enter and Esc go to the input method while composing")
         view.unmarkText()
-        view.replaceFromOutside("Viết email")
-        expect(view.selectedRange().location == 10, "editor: caret goes to the end of filled-in text")
+        view.replaceFromOutside("Draft an email")
+        expect(view.selectedRange().location == 14, "editor: caret goes to the end of filled-in text")
 
         ChatSessionStore.pasteboard.clearContents()
         ChatSessionStore.pasteboard.setData(sampleImage(), forType: .png)
@@ -382,14 +382,14 @@ enum SnapshotRenderer {
         }
         discovery.availableModels = [
             model("claude_ccx:sonnet", .claudeCCX, "Claude Sonnet"),
-            model("claude_ccx:long", .claudeCCX, "Claude Sonnet với một cái tên model rất là dài"),
+            model("claude_ccx:long", .claudeCCX, "Claude Sonnet with an unusually long model name"),
             model("codex:long", .codex, "GPT-5.6 Luna"),
             model("gemini:pro", .gemini, "Gemini Pro")
         ]
         discovery.providerStatuses = [
-            ProviderStatus(provider: .claudeCCX, isInstalled: true, isAuthenticated: true, binaryPath: "/usr/local/bin/ccx", detail: "2/3 tài khoản dùng được"),
-            ProviderStatus(provider: .codex, isInstalled: true, isAuthenticated: true, binaryPath: "/usr/local/bin/codex", detail: "Đã đăng nhập"),
-            ProviderStatus(provider: .gemini, isInstalled: true, isAuthenticated: false, binaryPath: "/usr/local/bin/gemini", detail: "Chưa đăng nhập")
+            ProviderStatus(provider: .claudeCCX, isInstalled: true, isAuthenticated: true, binaryPath: "/usr/local/bin/ccx", detail: "2/3 accounts ready"),
+            ProviderStatus(provider: .codex, isInstalled: true, isAuthenticated: true, binaryPath: "/usr/local/bin/codex", detail: "Signed in"),
+            ProviderStatus(provider: .gemini, isInstalled: true, isAuthenticated: false, binaryPath: "/usr/local/bin/gemini", detail: "Not signed in")
         ]
     }
 
@@ -410,35 +410,35 @@ enum SnapshotRenderer {
         let second = ChatImage(png: secondPNG, size: CGSize(width: 20, height: 20))!
         reset()
         session.attachedImage = first
-        session.attachedText = "đoạn một"
-        var request = turn("một")
-        expect(composerIsEmpty() && questions()[0].attachedImage == first && questions()[0].attachedText == "đoạn một",
+        session.attachedText = "snippet one"
+        var request = turn("one")
+        expect(composerIsEmpty() && questions()[0].attachedImage == first && questions()[0].attachedText == "snippet one",
                "attachments: sending moves them into the message")
-        expect(request.imageData == first.png && request.contextText == "đoạn một", "attachments: the AI receives them")
+        expect(request.imageData == first.png && request.contextText == "snippet one", "attachments: the AI receives them")
 
-        request = turn("hai")
-        expect(request.imageData == first.png && request.contextText == "đoạn một",
+        request = turn("two")
+        expect(request.imageData == first.png && request.contextText == "snippet one",
                "attachments: a follow-up still sends the latest ones")
         expect(questions()[1].attachedImage == nil && questions()[1].attachedText == nil,
                "attachments: a follow-up does not repeat them in the chat")
 
         session.attachedImage = second
-        session.attachedText = "đoạn hai"
-        request = turn("ba")
-        expect(request.imageData == second.png && request.contextText == "đoạn hai" && questions()[2].attachedImage == second,
+        session.attachedText = "snippet two"
+        request = turn("three")
+        expect(request.imageData == second.png && request.contextText == "snippet two" && questions()[2].attachedImage == second,
                "attachments: new ones replace the old ones")
 
         // Retry, while something else already waits in the composer
         session.attachedImage = first
-        session.attachedText = "đang soạn"
+        session.attachedText = "drafting"
         let question = session.removeLastExchange()!
         request = session.beginTurn(
             prompt: question.content, image: question.attachedImage, text: question.attachedText
         )
-        expect(request.userPrompt == "ba" && request.imageData == second.png && request.contextText == "đoạn hai"
+        expect(request.userPrompt == "three" && request.imageData == second.png && request.contextText == "snippet two"
             && questions().count == 3 && questions()[2].attachedImage == second,
                "attachments: retry sends the ones of that question")
-        expect(session.attachedImage == first && session.attachedText == "đang soạn",
+        expect(session.attachedImage == first && session.attachedText == "drafting",
                "attachments: retry leaves the composer alone")
         reset()
     }
@@ -492,8 +492,14 @@ enum SnapshotRenderer {
         snapshot(sizes.padding(16).background(Color(nsColor: .windowBackgroundColor)), "menubar-\(suffix)", appearance)
     }
 
-    private static func renderSelection() {
-        guard let screen = NSScreen.main else { return expect(false, "selection overlay needs a screen") }
+    private static func renderSelection(allowHeadless: Bool = false) {
+        guard let screen = NSScreen.main else {
+            if allowHeadless {
+                print("skip selection: no display attached")
+                return
+            }
+            return expect(false, "selection overlay needs a screen")
+        }
         func overlay() -> SelectionOverlayWindow {
             let overlay = SelectionOverlayWindow(screen: screen)
             overlay.isReleasedWhenClosed = false
@@ -608,6 +614,13 @@ enum SnapshotRenderer {
         settings.keepChatPinnedByDefault = true
         expect(unpinned && ChatSessionStore.shared.isPinned, "pin setting applies at once")
 
+        expect(AppSettings.resolveSystemPrompt(stored: nil) == AppSettings.defaultSystemPrompt,
+               "systemPrompt: nil uses English default")
+        expect(AppSettings.resolveSystemPrompt(stored: AppSettings.legacyVietnameseSystemPrompt) == AppSettings.defaultSystemPrompt,
+               "systemPrompt: legacy Vietnamese default migrates to English")
+        expect(AppSettings.resolveSystemPrompt(stored: "Custom prompt") == "Custom prompt",
+               "systemPrompt: custom prompt is preserved")
+
         let window = NSWindow(contentViewController: SettingsTab.makeController())
         window.isReleasedWhenClosed = false
         window.toolbarStyle = .preference
@@ -626,34 +639,34 @@ enum SnapshotRenderer {
         expect(Set("zZxcvaw".map(String.init)).isSubset(of: keys), "main menu has the editing shortcuts")
     }
 
-    private static let sampleText = "Khách bấm lại nút thanh toán khi trang phản hồi chậm, hệ thống tạo thêm một hoá đơn nữa. Email xác nhận gửi trễ hơn 10 phút."
+    private static let sampleText = "Customers click the pay button again when the page responds slowly, and the system creates a duplicate invoice. Confirmation emails arrive more than 10 minutes late."
 
     private static let sampleAnswer = """
-    ## Hai lỗi đang chặn phát hành
-    - **Hoá đơn bị nhân đôi:** khách bấm lại nút thanh toán khi trang phản hồi chậm, hệ thống tạo thêm một hoá đơn nữa.
-      - Chỉ xảy ra trên `checkout/v2`
-      - Xem [tài liệu](https://example.com)
-    - **Email xác nhận chậm:** gửi trễ hơn 10 phút.
+    ## Two release-blocking bugs
+    - **Duplicate invoices:** customers click Pay again when the page is slow, creating a second invoice.
+      - Only happens on `checkout/v2`
+      - See [documentation](https://example.com)
+    - **Slow confirmation email:** arrives more than 10 minutes late.
 
-    ### Cách sửa
-    Gửi kèm một mã *duy nhất* cho mỗi lần thanh toán:
+    ### Fix
+    Send a *unique* key with every payment request:
 
     ```swift
     request.setValue(orderID,
       forHTTPHeaderField: "Idempotency-Key")
     ```
 
-    | Kênh | Thay đổi | Tỷ lệ |
+    | Channel | Change | Rate |
     |---|--:|--:|
-    | Đại lý | +44 | +36,7% |
-    | Website | +126 | +30,6% |
+    | Partners | +44 | +36.7% |
+    | Website | +126 | +30.6% |
 
-    > Sửa lỗi hoá đơn trước.
+    > Fix the duplicate invoice bug first.
 
-    1. Khoá nút thanh toán ngay sau lần bấm đầu.
-    2. Chuyển email xác nhận sang hàng đợi riêng.
-    - [x] Đã báo khách
-    - [ ] Kiểm tra hoá đơn trùng
+    1. Disable the pay button right after the first click.
+    2. Move confirmation emails to a dedicated queue.
+    - [x] Customer notified
+    - [ ] Check for duplicate invoices
     """
 
     private static func sampleImage() -> Data {
