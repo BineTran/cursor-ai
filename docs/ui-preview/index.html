@@ -133,10 +133,10 @@ figcaption{margin-top:12px;font-size:13px;color:var(--label);max-width:430px}
 .ctx>.i{color:var(--label-2);width:26px}
 .thumb{width:72px;height:48px;margin:0 4px 0 8px;border-radius:5px;overflow:hidden;box-shadow:0 0 0 .5px var(--edge);flex:none;background:var(--page)}
 .thumb .sheet{transform:scale(.22);transform-origin:0 0;width:330px}
-.composer textarea{display:block;width:100%;resize:none;border:0;background:none;outline:none;padding:4px 8px;line-height:18px;height:26px;max-height:116px}
+.composer textarea{display:block;flex:1;min-width:0;resize:none;border:0;background:none;outline:none;padding:4px 8px;line-height:18px;height:26px;max-height:116px}
 .composer textarea::placeholder{color:var(--label-2);opacity:1}
-.tools{display:flex;justify-content:space-between;align-items:center;margin-top:8px}
-.send{width:26px;height:26px;margin-right:8px;border-radius:50%;background:var(--accent);color:var(--on-accent);display:grid;place-items:center;font-size:12px}
+.ask{display:flex;align-items:flex-end;gap:8px}
+.send{flex:none;width:26px;height:26px;margin-right:8px;border-radius:50%;background:var(--accent);color:var(--on-accent);display:grid;place-items:center;font-size:12px}
 .send:disabled{background:var(--fill-press);color:var(--label-2)}
 .send.stop{background:var(--label);color:var(--bg);font-size:10px}
 
@@ -218,6 +218,7 @@ kbd{font:inherit;color:var(--label-2)}
 
 <div class="bar">
   <h1>CursorAI: UI preview</h1>
+  <a href="https://github.com/BineTran/cursor-ai" style="color:var(--accent);text-decoration:none;font-weight:500">GitHub ↗</a>
   <div class="swatches" role="group" aria-label="System accent color"><span>System accent</span></div>
   <div class="seg" role="group" aria-label="System appearance">
     <button data-t="light" aria-pressed="true">Light</button><button data-t="dark" aria-pressed="false">Dark</button>
@@ -308,8 +309,7 @@ const chat=o=>`<figure><div class="surface chat" ${o.id?`id="${o.id}"`:''}>
 ${ib(o.pin===false?'pin':'pin.fill','Pin chat',`data-pin aria-pressed="${o.pin!==false}"`)}${ib('square.and.pencil','New chat')}${ib('xmark','Close')}</header>
 <div class="log" tabindex="0" aria-label="Chat transcript">${o.body}</div>
 <div class="composer"><button class="surface jump">${ic('arrow.down')}Jump to bottom</button>${o.ctx||''}
-<textarea rows="1" aria-label="Question" placeholder="${o.ph||'Ask a follow-up…'}"></textarea>
-<div class="tools">${ib('camera.viewfinder','Capture screen region (⌥⇧S)')}<button class="send" aria-label="Send" disabled>${ic('arrow.up')}</button></div></div>
+<div class="ask"><textarea rows="1" aria-label="Question" placeholder="${o.ph||'Ask a follow-up…'}"></textarea><button class="send" aria-label="Send" disabled>${ic('arrow.up')}</button></div></div>
 </div><figcaption>${o.cap}</figcaption></figure>`;
 
 const stream=['<h3>Two release-blocking bugs</h3>','<ul><li><b>Duplicate invoices:</b> customers click Pay again when the page is slow, creating a second invoice.</li>','<li><b>Slow confirmation email:</b> arrives more than 10 minutes late, making customers think payment failed and retry.</li></ul>','<h3>How they connect</h3>','<p>Late emails cause customers to click Pay again, which triggers the duplicate invoice. Fix duplicate invoices first since it affects billing.</p>','<p>The fastest safeguard is sending a unique key with every payment request:</p>','<div class="code"><div><span>swift</span><button class="text-btn">Copy</button></div><pre>request.setValue(orderID,\n  forHTTPHeaderField: "Idempotency-Key")</pre></div>','<p>When the server sees a key already processed, it returns the existing invoice instead of creating a new one.</p>','<h3>Before release</h3>','<ul><li>Disable the Pay button right after the first click.</li>','<li>Move confirmation emails to a dedicated queue.</li>','<li>Audit duplicate invoices from the past 30 days.</li></ul>'];
@@ -362,7 +362,7 @@ const tabs={
  act:`<h3>Text Selection</h3><div class="group">${sw('Show floating bar on text selection',1)}${sw('Support Electron and web apps',1,'Uses ⌘C when an app blocks direct reading, then restores your clipboard.')}</div>
  <h3>Right-Drag Screenshot</h3><div class="group">${sw('Enable right-drag to capture a region',1)}<div class="r"><div>Modifier key</div><span class="pick"><select class="select" aria-label="Modifier key"><option>None</option><option>⌥ Option</option><option>⌘ Command</option><option>⇧ Shift</option><option>⌃ Control</option></select>${ic("chevron.up.chevron.down")}</span></div><div class="r"><div>Minimum drag distance<small>Drags shorter than this stay a normal right-click.</small></div><input type="range" min="6" max="36" step="2" value="12" aria-label="Minimum drag distance" oninput="this.nextElementSibling.textContent=this.value+' px'"><span class="val" style="width:36px;text-align:right">12 px</span></div></div>
  <h3>Ignored Apps</h3><div class="group" role="listbox" aria-label="Ignored apps"><button class="app" role="option" aria-selected="false">${ic('app.dashed')}Blender</button><button class="app" role="option" aria-selected="false">${ic('app.dashed')}Figma</button><div class="pm">${ib('plus','Add app')}${ib('minus','Remove selected app')}</div></div><p class="note">The real app displays each application's native icon.</p>
- <h3>Chat Window</h3><div class="group">${sw('Keep chat open when clicking outside',1)}<div class="r"><div>Show or hide chat</div><kbd>⌥ Space</kbd></div><div class="r"><div>Capture screen region</div><kbd>⌥ ⇧ S</kbd></div></div>`,
+ <h3>Chat Window</h3><div class="group">${sw('Keep chat open when clicking outside',1)}<div class="r"><div>Show or hide chat</div><kbd>⌥ Space</kbd></div></div>`,
  perm:`<h3>macOS Permissions</h3><div class="group"><div class="r"><div>Accessibility<small>Needed to detect highlighted text and right-click drags.</small></div><span class="ok">${ic('checkmark')}Granted</span></div><div class="r"><div>Screen Recording<small>Needed to capture the screen region you select.</small></div><button class="push primary">Grant…</button></div></div><p class="note">Already enabled but still showing as missing? Remove CursorAI from the list in System Settings and add it again.</p><p style="margin:16px 0 0;text-align:right"><button class="push">Recheck</button></p>`};
 const T=[['ai','AI','text.bubble'],['act','Triggers','cursorarrow.motionlines'],['perm','Permissions','hand.raised']];
 $('#settings').innerHTML=['ai','act'].map(first=>`<figure><div class="win"><div class="title"><div class="lights"><span></span><span></span><span></span></div>CursorAI</div><div class="tabs" role="tablist">${T.map(t=>`<button role="tab" data-tab="${t[0]}" aria-selected="${t[0]===first}">${ic(t[2])}${t[1]}</button>`).join('')}</div><div class="form">${tabs[first].replaceAll('name="p"',`name="p-${first}"`)}</div></div></figure>`).join('');

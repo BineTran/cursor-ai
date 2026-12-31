@@ -7,7 +7,6 @@ struct MiniChatView: View {
 
     let onClose: () -> Void
     let onOpenSettings: () -> Void
-    let onStartScreenshot: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -28,7 +27,6 @@ struct MiniChatView: View {
             Divider()
             ChatComposer(
                 session: session,
-                onStartScreenshot: onStartScreenshot,
                 onEscape: onClose
             )
         }

@@ -319,7 +319,6 @@ struct TriggerSettingsView: View {
             Section("Chat Window") {
                 Toggle("Keep chat open when clicking outside", isOn: $settings.keepChatPinnedByDefault)
                 LabeledContent("Show or hide chat", value: "⌥ Space")
-                LabeledContent("Capture screen region", value: "⌥ ⇧ S")
             }
         }
     }

@@ -24,7 +24,7 @@ Floats above any app, in light or dark, on any wallpaper. Uses are short and fre
 
 ## Capabilities and Constraints
 
-- Text selection opens an action pill; right-click drag captures a region; `⌥ Space` toggles the chat; `⌥ ⇧ S` captures a region.
+- Text selection opens an action pill; right-click drag captures a region; `⌥ Space` toggles the chat.
 - Switch model or `ccx` profile in the middle of a conversation, see 5-hour and 7-day quota, refresh an expired token.
 - Needs the Accessibility and Screen Recording permissions.
 - Signs with a local certificate (`scripts/create-signing-cert.sh`) so macOS preserves permissions across rebuilds; falls back to ad-hoc signing otherwise.

@@ -21,7 +21,6 @@ final class GlobalEventMonitor {
     var onRegionDragCancelled: (() -> Void)?
 
     var onQuickChatHotkey: (() -> Void)?
-    var onQuickScreenshotHotkey: (() -> Void)?
 
     /// Optional closure to let the coordinator tell us whether a frozen screenshot overlay or pill is visible
     var isOverlayActiveProvider: (() -> Bool)?
@@ -190,14 +189,6 @@ final class GlobalEventMonitor {
             return nil
         }
 
-        // Option + Shift + S -> Quick Region Screenshot mode
-        if keyCode == kVK_ANSI_S && flags.contains(.maskAlternate) && flags.contains(.maskShift) && !flags.contains(.maskCommand) {
-            DispatchQueue.main.async { [weak self] in
-                self?.onQuickScreenshotHotkey?()
-            }
-            return nil
-        }
-
         return Unmanaged.passUnretained(event)
     }
 
@@ -358,7 +349,7 @@ final class GlobalEventMonitor {
 
     private func isPointInsideOwnWindow(_ appKitPoint: NSPoint) -> Bool {
         for win in NSApp.windows where win.isVisible && win.alphaValue > 0.01 {
-            // Exclude non-interactive full-screen region overlay while not frozen
+            // The full-screen region overlay lets clicks through, so it never owns the point
             if win is SelectionOverlayWindow {
                 continue
             }
