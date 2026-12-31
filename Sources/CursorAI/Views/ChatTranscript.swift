@@ -51,7 +51,6 @@ struct ChatTranscript: View {
                 ChatEmptyState(session: session, settings: settings)
                     .padding(Theme.Space.l)
             }
-            .defaultScrollAnchor(.center, for: .alignment)
             .scrollBounceBehavior(.basedOnSize)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -154,12 +153,12 @@ private struct QuestionBubble: View {
                         Label("Đoạn đã chọn · \(text.count) ký tự", systemImage: "text.quote")
                             .monospacedDigit()
                     }
-                    .buttonStyle(QuietTextButtonStyle())
+                    .buttonStyle(QuietTextButtonStyle(horizontalPadding: Theme.Space.m))
                     .help(showsFullText ? "Thu gọn" : "Xem hết đoạn đã chọn")
                     .accessibilityValue(showsFullText ? "Đang mở" : "Đang thu gọn")
                     if showsFullText {
                         AttachedTextBody(text: text)
-                            .padding(.horizontal, Theme.Space.s)
+                            .padding(.horizontal, Theme.Space.m)
                     }
                 }
             }
@@ -356,7 +355,7 @@ private struct ChatEmptyState: View {
                 .lineSpacing(2)
                 .foregroundStyle(Theme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.bottom, Theme.Space.m)
+                .padding(.bottom, Theme.Space.l)
             suggestions
                 .buttonStyle(RowButtonStyle())
                 .padding(.horizontal, -Theme.Space.s)

@@ -32,9 +32,12 @@ struct ChatComposer: View {
                 )
                 Spacer()
                 sendButton
+                    .padding(.trailing, Theme.Space.s)
             }
+            .padding(.top, Theme.Space.xs)
         }
-        .padding(Theme.Space.s)
+        .padding([.horizontal, .top], Theme.Space.s)
+        .padding(.bottom, Theme.Space.m)
         .onChange(of: session.attachedText) { _, _ in showsFullText = false }
     }
 
@@ -49,22 +52,24 @@ struct ChatComposer: View {
 
     private func textStrip(_ text: String) -> some View {
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
-            HStack(spacing: 6) {
+            HStack(spacing: Theme.Space.xs) {
                 Image(systemName: "text.quote")
                     .foregroundStyle(Theme.secondaryText)
+                    .frame(width: Theme.controlSide)
                     .accessibilityHidden(true)
                 stripTitle("Đoạn đã chọn", detail: "\(text.count) ký tự")
                 Spacer(minLength: 0)
                 Button(showsFullText ? "Thu gọn" : "Xem hết") { showsFullText.toggle() }
                     .buttonStyle(QuietTextButtonStyle())
                 IconButton(symbol: "xmark", label: "Bỏ đoạn đã chọn", side: 22, action: session.clearAttachedText)
+                    .frame(width: Theme.controlSide)
             }
             .font(Theme.Typo.label)
             if showsFullText {
                 AttachedTextBody(text: text)
+                    .padding(.horizontal, Theme.Space.s)
             }
         }
-        .padding(.leading, Theme.Space.s)
     }
 
     private func imageStrip(_ image: ChatImage) -> some View {
@@ -94,10 +99,10 @@ struct ChatComposer: View {
             stripTitle("Ảnh vùng đã chụp", detail: "\(Int(image.size.width)) × \(Int(image.size.height))")
             Spacer(minLength: 0)
             IconButton(symbol: "xmark", label: "Bỏ ảnh", side: 22, action: session.clearAttachedImage)
+                .frame(width: Theme.controlSide)
         }
         .font(Theme.Typo.label)
         .padding(.leading, Theme.Space.s)
-        .padding(.bottom, 2)
     }
 
     private func stripTitle(_ title: String, detail: String) -> some View {
@@ -156,7 +161,7 @@ private struct SendButtonStyle: ButtonStyle {
         configuration.label
             .font(.system(size: isStop ? 10 : 12, weight: .semibold))
             .foregroundStyle(foreground)
-            .frame(width: 26, height: 26)
+            .frame(width: Theme.controlSide, height: Theme.controlSide)
             .background(background, in: Circle())
             .contentShape([.interaction, .focusEffect], Circle())
             .opacity(configuration.isPressed ? 0.75 : 1)
