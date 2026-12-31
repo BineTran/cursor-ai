@@ -80,10 +80,6 @@ final class OverlayCoordinator {
         monitor.onQuickChatHotkey = { [weak self] in
             self?.toggleQuickChat()
         }
-
-        monitor.onQuickScreenshotHotkey = { [weak self] in
-            self?.startInteractiveScreenshot()
-        }
     }
 
     // MARK: - Text Selection Pill
@@ -170,26 +166,6 @@ final class OverlayCoordinator {
         presentPill(view: view, preferredOriginBelow: true, anchor: anchor)
         // After the overlay and the bar are on screen, so the list includes this app
         ScreenCaptureService.shared.prepare()
-    }
-
-    // MARK: - Interactive Screenshot Mode (Hotkey ⌥⇧S or Button)
-
-    func startInteractiveScreenshot() {
-        dismissPill()
-        dismissSelectionOverlay()
-
-        let mousePt = NSEvent.mouseLocation
-        guard let screen = CoordinateBridge.screenContaining(appKitPoint: mousePt) else { return }
-        let win = SelectionOverlayWindow(screen: screen)
-        win.onInteractiveFinished = { [weak self] rect in
-            self?.handleRegionDragFinished(rect: rect)
-        }
-        win.onInteractiveCancelled = { [weak self] in
-            self?.dismissSelectionOverlay()
-        }
-        selectionWindow = win
-        NSApp.activate(ignoringOtherApps: true)
-        win.enableInteractiveLeftDrag()
     }
 
     // MARK: - Screenshot Actions
@@ -287,7 +263,6 @@ final class OverlayCoordinator {
 
     func dismissSelectionOverlay() {
         dragFrames.stop()
-        selectionWindow?.resetInteractiveCursorIfNeeded()
         selectionWindow?.orderOut(nil)
         selectionWindow = nil
         frozenRegionRect = nil
@@ -316,9 +291,6 @@ final class OverlayCoordinator {
                 },
                 onOpenSettings: { [weak self] in
                     self?.onOpenSettings?()
-                },
-                onStartScreenshot: { [weak self] in
-                    self?.startInteractiveScreenshot()
                 }
             )
             let panel = ChatFloatingPanel(rootView: root)

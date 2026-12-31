@@ -101,11 +101,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openChat.target = self
         menu.addItem(openChat)
 
-        let captureRegion = NSMenuItem(title: "Capture Screen Region", action: #selector(startScreenshot), keyEquivalent: "s")
-        captureRegion.keyEquivalentModifierMask = [.option, .shift]
-        captureRegion.target = self
-        menu.addItem(captureRegion)
-
         menu.addItem(.separator())
 
         let toggleText = NSMenuItem(title: "Show Floating Bar on Text Selection", action: #selector(toggleTextSelection), keyEquivalent: "")
@@ -206,10 +201,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openQuickChat() {
         OverlayCoordinator.shared.showChat(near: NSEvent.mouseLocation)
-    }
-
-    @objc private func startScreenshot() {
-        OverlayCoordinator.shared.startInteractiveScreenshot()
     }
 
     @objc private func toggleTextSelection() {

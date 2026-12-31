@@ -148,10 +148,6 @@ final class ChatFloatingPanel: NSPanel {
 final class SelectionOverlayWindow: NSWindow {
     private let canvasView = SelectionCanvasView()
 
-    /// Interactive left-drag mode (used when triggered via hotkey ⌥⇧S)
-    var onInteractiveFinished: ((NSRect) -> Void)?
-    var onInteractiveCancelled: (() -> Void)?
-
     init(screen: NSScreen) {
         super.init(
             contentRect: screen.frame,
@@ -172,7 +168,7 @@ final class SelectionOverlayWindow: NSWindow {
         contentView = canvasView
     }
 
-    override var canBecomeKey: Bool { !ignoresMouseEvents }
+    override var canBecomeKey: Bool { false }
 
     func updateSelection(globalRect: NSRect, frozen: Bool = false) {
         let localRect = NSRect(
@@ -183,50 +179,10 @@ final class SelectionOverlayWindow: NSWindow {
         )
         canvasView.show(localRect, frozen: frozen)
     }
-
-    func enableInteractiveLeftDrag() {
-        ignoresMouseEvents = false
-        canvasView.interactiveMode = true
-        canvasView.show(.zero, frozen: false)
-        canvasView.onFinished = { [weak self] localRect in
-            guard let self else { return }
-            let globalRect = NSRect(
-                x: localRect.origin.x + self.frame.origin.x,
-                y: localRect.origin.y + self.frame.origin.y,
-                width: localRect.width,
-                height: localRect.height
-            )
-            self.ignoresMouseEvents = true
-            self.canvasView.interactiveMode = false
-            self.canvasView.show(localRect, frozen: true)
-            self.onInteractiveFinished?(globalRect)
-        }
-        canvasView.onCancelled = { [weak self] in
-            self?.ignoresMouseEvents = true
-            self?.canvasView.interactiveMode = false
-            self?.onInteractiveCancelled?()
-        }
-        makeKeyAndOrderFront(nil)
-        NSCursor.crosshair.push()
-    }
-
-    func resetInteractiveCursorIfNeeded() {
-        if canvasView.interactiveMode {
-            canvasView.interactiveMode = false
-            NSCursor.pop()
-        }
-        ignoresMouseEvents = true
-    }
 }
 
 /// Draws with layers: a drag only moves them, so nothing on the full-screen canvas is painted again.
 private final class SelectionCanvasView: NSView {
-    var interactiveMode: Bool = false
-    var onFinished: ((NSRect) -> Void)?
-    var onCancelled: (() -> Void)?
-
-    private var dragStart: NSPoint?
-
     /// Below, above, left and right of the selection.
     private let scrims = (0..<4).map { _ in CALayer() }
     private let outerBorder = CALayer()
@@ -234,7 +190,6 @@ private final class SelectionCanvasView: NSView {
     private let badge = CapsuleLabelLayer(
         font: .monospacedDigitSystemFont(ofSize: 11, weight: .semibold), cornerRadius: 6, alpha: 0.88
     )
-    private let hint = CapsuleLabelLayer(font: .systemFont(ofSize: 13, weight: .medium), cornerRadius: 8, alpha: 0.86)
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -245,8 +200,7 @@ private final class SelectionCanvasView: NSView {
         outerBorder.borderColor = NSColor.black.withAlphaComponent(0.45).cgColor
         innerBorder.borderWidth = 1
         innerBorder.borderColor = NSColor.white.cgColor
-        hint.setText("Drag to select a region. Press Esc to cancel.", padding: NSSize(width: 14, height: 7), scale: 2)
-        for item in scrims + [outerBorder, innerBorder, badge, hint] {
+        for item in scrims + [outerBorder, innerBorder, badge] {
             layer?.addSublayer(item)
         }
     }
@@ -275,14 +229,9 @@ private final class SelectionCanvasView: NSView {
         outerBorder.isHidden = !hasSelection
         innerBorder.isHidden = !hasSelection
         badge.isHidden = !hasSelection
-        hint.isHidden = hasSelection || !interactiveMode
 
         let scale = window?.backingScaleFactor ?? 2
-        guard hasSelection else {
-            hint.setScale(scale)
-            hint.frame.origin = NSPoint(x: (bounds.width - hint.frame.width) / 2, y: bounds.height - 90)
-            return
-        }
+        guard hasSelection else { return }
 
         outerBorder.frame = rect.insetBy(dx: -2, dy: -2)
         innerBorder.frame = rect.insetBy(dx: -1, dy: -1)
@@ -299,51 +248,6 @@ private final class SelectionCanvasView: NSView {
         }
         badge.frame.origin = NSPoint(x: min(max(rect.minX, 8), bounds.maxX - size.width - 8), y: y)
     }
-
-    override func mouseDown(with event: NSEvent) {
-        guard interactiveMode else { return }
-        dragStart = convert(event.locationInWindow, from: nil)
-        show(.zero, frozen: false)
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard interactiveMode, let start = dragStart else { return }
-        let cur = convert(event.locationInWindow, from: nil)
-        show(NSRect(
-            x: min(start.x, cur.x),
-            y: min(start.y, cur.y),
-            width: abs(cur.x - start.x),
-            height: abs(cur.y - start.y)
-        ), frozen: false)
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        guard interactiveMode, let start = dragStart else { return }
-        let cur = convert(event.locationInWindow, from: nil)
-        dragStart = nil
-        NSCursor.pop()
-        let rect = NSRect(
-            x: min(start.x, cur.x),
-            y: min(start.y, cur.y),
-            width: abs(cur.x - start.x),
-            height: abs(cur.y - start.y)
-        )
-        show(rect, frozen: false)
-        if rect.width >= 16 && rect.height >= 16 {
-            onFinished?(rect)
-        } else {
-            onCancelled?()
-        }
-    }
-
-    override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 && interactiveMode {
-            NSCursor.pop()
-            onCancelled?()
-        }
-    }
-
-    override var acceptsFirstResponder: Bool { interactiveMode }
 }
 
 /// White text on a dark rounded bar.
@@ -370,12 +274,8 @@ private final class CapsuleLabelLayer: CALayer {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    func setScale(_ scale: CGFloat) {
-        label.contentsScale = scale
-    }
-
     func setText(_ text: String, padding: NSSize, scale: CGFloat) {
-        setScale(scale)
+        label.contentsScale = scale
         guard text != self.text else { return }
         self.text = text
         let string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.white])

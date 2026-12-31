@@ -3,7 +3,6 @@ import SwiftUI
 
 struct ChatComposer: View {
     @ObservedObject var session: ChatSessionStore
-    let onStartScreenshot: () -> Void
     let onEscape: () -> Void
 
     @State private var showsFullText = false
@@ -17,24 +16,17 @@ struct ChatComposer: View {
             if let image = session.attachedImage {
                 imageStrip(image)
             }
-            ChatPromptEditor(
-                text: $session.draftInput,
-                placeholder: placeholder,
-                onSubmit: session.sendCurrentDraft,
-                onPasteImage: { _ = session.attachImageFromPasteboard() },
-                onEscape: onEscape
-            )
-            HStack {
-                IconButton(
-                    symbol: "camera.viewfinder",
-                    label: "Capture screen region (⌥⇧S)",
-                    action: onStartScreenshot
+            HStack(alignment: .bottom, spacing: Theme.Space.s) {
+                ChatPromptEditor(
+                    text: $session.draftInput,
+                    placeholder: placeholder,
+                    onSubmit: session.sendCurrentDraft,
+                    onPasteImage: { _ = session.attachImageFromPasteboard() },
+                    onEscape: onEscape
                 )
-                Spacer()
                 sendButton
                     .padding(.trailing, Theme.Space.s)
             }
-            .padding(.top, Theme.Space.xs)
         }
         .padding([.horizontal, .top], Theme.Space.s)
         .padding(.bottom, Theme.Space.m)

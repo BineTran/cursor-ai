@@ -45,6 +45,16 @@ enum SnapshotRenderer {
 
         if part == "measure" { return measureScreenshot() }
         loadSampleAccounts()
+        if part == "readme" {
+            for (suffix, name) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                let appearance = NSAppearance(named: name)!
+                NSApp.appearance = appearance
+                renderReadmeAssets(suffix, appearance)
+            }
+            NSApp.appearance = nil
+            print("README assets exported")
+            return
+        }
         for (suffix, name) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] where part == nil || part == suffix {
             let appearance = NSAppearance(named: name)!
             NSApp.appearance = appearance
@@ -118,12 +128,63 @@ enum SnapshotRenderer {
         snapshot(pills, "pill-\(suffix)", appearance)
     }
 
+    /// Exports clean, individual UI elements and progressive streaming frames for `scripts/generate-readme-assets.swift`.
+    private static func renderReadmeAssets(_ suffix: String, _ appearance: NSAppearance) {
+        snapshot(FloatingPillView(mode: .textSelection, onDismiss: {}), "readme-pill-text-\(suffix)", appearance)
+        snapshot(FloatingPillView(mode: .screenshotRegion, onDismiss: {}), "readme-pill-shot-\(suffix)", appearance)
+
+        let question = ChatMessage(
+            role: .user, content: QuickActionPreset.summarize.autoPrompt ?? "", attachedText: sampleText
+        )
+        func answer(_ text: String, streaming: Bool = false) -> ChatMessage {
+            ChatMessage(role: .assistant, content: text, modelLabel: "Claude Sonnet · work", ccxProfile: "work", isStreaming: streaming)
+        }
+
+        let streamSteps: [(String, Bool)] = [
+            ("", true),
+            ("## Two release-blocking bugs", true),
+            ("## Two release-blocking bugs\n- **Duplicate invoices:** customers click Pay again when the page is slow, creating a second invoice.\n- **Slow confirmation email:** arrives more than 10 minutes late.", true),
+            ("## Two release-blocking bugs\n- **Duplicate invoices:** customers click Pay again when the page is slow, creating a second invoice.\n- **Slow confirmation email:** arrives more than 10 minutes late.\n\n### Fix\nSend a *unique* key with every payment request:\n\n```swift\nrequest.setValue(orderID,\n  forHTTPHeaderField: \"Idempotency-Key\")\n```", false)
+        ]
+        for (idx, step) in streamSteps.enumerated() {
+            reset([question, answer(step.0, streaming: step.1)])
+            snapshot(chat, "readme-chat-step-\(idx)-\(suffix)", size: NSSize(width: 410, height: 440), appearance)
+        }
+
+        let imgQuestion = ChatMessage(role: .user, content: "Which channel grew fastest?", attachedImage: sampleChatImage())
+        reset([imgQuestion, ChatMessage(role: .assistant, content: "", modelLabel: "GPT-5.6 Luna", isStreaming: true)])
+        AppSettings.shared.selectedModelID = "codex:long"
+        snapshot(chat, "readme-chat-img-0-\(suffix)", size: NSSize(width: 410, height: 430), appearance)
+
+        let imgAnswer = "**Partners** grew fastest by rate (**+36.7%**), while **Website** added the most orders (**+126**).\n\n| Channel | Change | Rate |\n|---|--:|--:|\n| Partners | +44 | +36.7% |\n| Website | +126 | +30.6% |\n| Store | −14 | −4.7% |"
+        reset([imgQuestion, ChatMessage(role: .assistant, content: imgAnswer, modelLabel: "GPT-5.6 Luna", isStreaming: false)])
+        AppSettings.shared.selectedModelID = "codex:long"
+        snapshot(chat, "readme-chat-img-1-\(suffix)", size: NSSize(width: 410, height: 430), appearance)
+
+        // Full showcase snapshots
+        reset([question, answer(sampleAnswer)])
+        snapshot(chat, "chat-answer-\(suffix)", size: NSSize(width: 430, height: 740), appearance)
+
+        reset([question, ChatMessage(
+            role: .assistant, content: "API Error: 401 OAuth token has expired", ccxProfile: "main", isError: true
+        )])
+        AppSettings.shared.selectedCCXProfile = "main"
+        snapshot(chat, "chat-error-token-\(suffix)", size: NSSize(width: 430, height: 480), appearance)
+
+        AppSettings.shared.ignoredBundleIDsText = "com.apple.Safari, com.figma.Desktop"
+        for tab in [SettingsTab.ai, SettingsTab.triggers] {
+            let view = tab.content.formStyle(.grouped).background(Color(nsColor: .windowBackgroundColor))
+            snapshot(view, "settings-\(tab)-\(suffix)", size: SettingsTab.size, appearance)
+        }
+        reset()
+    }
+
     // MARK: - Chat states
 
     private static var chat: MiniChatView {
         MiniChatView(
             session: .shared, discovery: .shared, settings: .shared,
-            onClose: {}, onOpenSettings: {}, onStartScreenshot: {}
+            onClose: {}, onOpenSettings: {}
         )
     }
 
@@ -525,10 +586,6 @@ enum SnapshotRenderer {
             window.updateSelection(globalRect: rect.offsetBy(dx: window.frame.minX, dy: window.frame.minY), frozen: frozen)
             save(window, name)
         }
-        let hint = overlay()
-        hint.enableInteractiveLeftDrag()
-        save(hint, "selection-hint")
-        hint.resetInteractiveCursorIfNeeded()
     }
 
     /// A detailed picture, so PNG encoding has real work to do.
